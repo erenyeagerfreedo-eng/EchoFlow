@@ -96,6 +96,8 @@ import kotlin.math.hypot
 import com.echoflow.app.EchoApplication
 import com.echoflow.app.MainActivity
 import com.echoflow.app.data.caption.LiveCaptionBus
+import com.echoflow.app.service.EchoPlaybackBus
+import com.echoflow.app.ui.components.GlobalMiniPlayerOverlay
 import com.echoflow.app.data.local.AudioEntryEntity
 import com.echoflow.app.data.local.LifetimeStats
 import com.echoflow.app.data.settings.AppSettings
@@ -149,6 +151,8 @@ fun EchoAppRoot(
     val monthlyUsage by dao.observeUsageForMonth(monthKey).collectAsState(initial = emptyList())
     val dueVocab by dao.observeDueVocab(System.currentTimeMillis()).collectAsState(initial = emptyList())
     val liveCaptionState by LiveCaptionBus.state.collectAsState()
+    val playback by EchoPlaybackBus.state.collectAsState()
+    var miniPlayerExpanded by remember { mutableStateOf(false) }
 
     var showFirstRunApiPrompt by remember { mutableStateOf(false) }
 
@@ -195,9 +199,10 @@ fun EchoAppRoot(
     var buddyPhotoContext by remember { mutableStateOf<String?>(null) }
     var autoPlayPodcast by remember { mutableStateOf(false) }
 
-    // CRITICAL FIX: System Back button navigates back through overlays & tabs instead of quitting app!
-    BackHandler(enabled = overlayRoute !is OverlayRoute.None || currentTab != MainTab.TODAY) {
+    // CRITICAL FIX: System Back button collapses mini-player, then pops overlays & tabs instead of quitting app!
+    BackHandler(enabled = miniPlayerExpanded || overlayRoute !is OverlayRoute.None || currentTab != MainTab.TODAY) {
         when {
+            miniPlayerExpanded -> miniPlayerExpanded = false
             overlayRoute !is OverlayRoute.None -> overlayRoute = OverlayRoute.None
             currentTab != MainTab.TODAY -> currentTab = MainTab.TODAY
         }
@@ -484,17 +489,62 @@ fun EchoAppRoot(
                 }
             }
 
-            // Liquid Glass fluid-expanding floating bottom dock
+            // Scrim behind expanded mini-player card
+            if (overlayRoute is OverlayRoute.None && miniPlayerExpanded && playback.audioSource.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = if (darkTheme) 0.56f else 0.28f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { miniPlayerExpanded = false }
+                )
+            }
+
+            // Global floating mini-player (Dark Moon Phase / Light Dawn Sun) + bottom dock
             if (overlayRoute is OverlayRoute.None) {
-                LiquidGlassBottomNav(
-                    currentTab = currentTab,
-                    paperMode = (currentTab == MainTab.TODAY && activeHomeStyle == HomeStyle.EDITORIAL),
-                    onSelect = { tab -> currentTab = tab },
+                Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .windowInsetsPadding(WindowInsets.navigationBars)
-                        .padding(horizontal = 18.dp, vertical = 12.dp)
-                )
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)
+                ) {
+                    if (playback.audioSource.isNotBlank()) {
+                        GlobalMiniPlayerOverlay(
+                            playback = playback,
+                            expanded = miniPlayerExpanded,
+                            onExpandedChange = { miniPlayerExpanded = it },
+                            onOpenTranscript = {
+                                miniPlayerExpanded = false
+                                overlayRoute = OverlayRoute.AudioDetail(
+                                    AudioEntryEntity(
+                                        id = playback.entryId,
+                                        title = playback.title,
+                                        subtitle = playback.subtitle,
+                                        sourceType = "RSS",
+                                        audioPathOrUrl = playback.audioSource,
+                                        coverColorInt = 0xFF1F2937.toInt(),
+                                        durationMs = playback.durationMs.toLong(),
+                                        transcriptJson = playback.transcriptJson
+                                    )
+                                )
+                            },
+                            onSpeedPersist = { newSpeed ->
+                                scope.launch { app.settings.setTtsSpeed(newSpeed) }
+                            }
+                        )
+                    }
+                    LiquidGlassBottomNav(
+                        currentTab = currentTab,
+                        paperMode = (currentTab == MainTab.TODAY && activeHomeStyle == HomeStyle.EDITORIAL),
+                        onSelect = { tab ->
+                            miniPlayerExpanded = false
+                            currentTab = tab
+                        }
+                    )
+                }
             }
 
             // iOS-grade push/pop detail screen layer

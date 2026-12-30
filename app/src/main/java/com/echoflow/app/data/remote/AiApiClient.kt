@@ -6,6 +6,7 @@ import com.echoflow.app.data.local.BuddyMemoryEntity
 import com.echoflow.app.data.local.EchoDao
 import com.echoflow.app.data.settings.AppSettings
 import com.echoflow.app.data.settings.BuddyPersona
+import com.echoflow.app.data.settings.ListeningLevel
 import com.echoflow.app.data.settings.SettingsRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -80,42 +81,28 @@ class AiApiClient(
             val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
             val dataUrl = "data:image/jpeg;base64,$b64"
             val prompt = """
-                You are an English coach helping a Chinese learner build precise, natural vocabulary from real-life photos.
-                Identify 3 to 5 sharpest, most distinct visible subjects in this photo.
-                BE SPECIFIC — avoid lazy generic nouns (tree, cloud, flower, plant, cup, bottle, dog, bird, car, building, food, sky) whenever a specific species, subtype, or everyday compound noun is recognizable:
-                - Plants/trees: prefer "ginkgo tree", "maple leaf", "weeping willow", "cherry blossom", "monstera" over "tree"/"leaf"/"plant".
-                - Clouds/sky: distinguish "cirrus clouds", "stratus clouds", "cumulus clouds", "altocumulus", "cumulonimbus" over "cloud".
-                - Everyday items: prefer "insulated tumbler", "ceramic mug", "mechanical keyboard", "wireless earbuds", "pour-over kettle" over "cup"/"keyboard".
-                Keep each example_en concise (6 to 12 words).
-                Return ONLY valid JSON (no markdown fences, no commentary) matching this exact schema:
-                {
-                  "scene_summary_en": "short natural 4-8 word English description of the photo",
-                  "scene_summary_zh": "简短中文场景描述",
-                  "items": [
-                    {
-                      "word": "ginkgo tree",
-                      "ipa": "/ˈɡɪŋkoʊ triː/",
-                      "zh": "银杏树",
-                      "example_en": "The ginkgo tree turns bright gold in autumn.",
-                      "example_zh": "这棵银杏树一到秋天就变得金黄。",
-                      "point": {"x": 560, "y": 340}
-                    }
-                  ]
-                }
-                IMPORTANT: "point" MUST be {"x": integer, "y": integer} normalized 0..1000 where x=0 is LEFT edge, x=1000 is RIGHT edge, y=0 is TOP edge, y=1000 is BOTTOM edge.
-                Place each point directly ON a clearly visible part of that exact object (for example, an object in the top-right corner MUST have high x like 850 and low y like 100).
-                For large background surfaces such as a desk, table, wall, or sky, place the point on an open visible area of that surface away from foreground items.
+                Identify the 3 to 4 sharpest, most distinct visible subjects in this photo.
+                Prefer specific compound nouns over lazy generic words (e.g. "correction tape", "wireless earbuds", "insulated tumbler", "ginkgo tree", "cirrus clouds", "gel pen").
+                Return ONLY valid JSON:
+                {"scene_summary_en":"short 3-6 word description","scene_summary_zh":"简短中文","items":[{"word":"correction tape","ipa":"/kəˈrekʃən teɪp/","zh":"修正带","point":{"x":560,"y":340}}]}
+                Rules:
+                - "point" is {"x":0..1000,"y":0..1000} where x=0 LEFT, x=1000 RIGHT, y=0 TOP, y=1000 BOTTOM, placed directly ON that object.
+                - For large surfaces (desk, wall, sky), place the point on an open area away from foreground items.
+                - Do NOT include example sentences.
             """.trimIndent()
 
-            fun buildVisionBody(modelName: String): String {
+            fun buildVisionBody(modelName: String, withJsonMode: Boolean): String {
                 val disableThinking = baseUrl.contains("dashscope", ignoreCase = true) ||
                     modelName.contains("qwen", ignoreCase = true)
                 return buildJsonObject {
                     put("model", modelName)
-                    put("temperature", 0.2)
-                    put("max_tokens", 480)
+                    put("temperature", 0.15)
+                    put("max_tokens", 1024)
                     if (disableThinking) {
                         put("enable_thinking", false)
+                    }
+                    if (withJsonMode) {
+                        put("response_format", buildJsonObject { put("type", "json_object") })
                     }
                     put("messages", buildJsonArray {
                         add(buildJsonObject {
@@ -144,14 +131,17 @@ class AiApiClient(
                     msg.contains("Model not exist", ignoreCase = true)
             }
 
-            var lastResult = executeChatCompletion(baseUrl, key, buildVisionBody(settings.visionModel), settings.visionModel, "VISION")
+            var lastResult = executeChatCompletion(baseUrl, key, buildVisionBody(settings.visionModel, true), settings.visionModel, "VISION")
+            if (lastResult.isFailure && lastResult.exceptionOrNull()?.message.orEmpty().contains("400")) {
+                lastResult = executeChatCompletion(baseUrl, key, buildVisionBody(settings.visionModel, false), settings.visionModel, "VISION")
+            }
             if (lastResult.isFailure && lastResult.exceptionOrNull()?.let(::isModelNotFound) == true) {
                 val serverIds = fetchAvailableModels(baseUrl, key).getOrDefault(emptyList())
                 val candidates = ModelAutoSelector.pickVisionCandidates(serverIds, baseUrl)
                     .filterNot { it.equals(settings.visionModel, ignoreCase = true) }
                     .take(2)
                 for (candidate in candidates) {
-                    val retryRes = executeChatCompletion(baseUrl, key, buildVisionBody(candidate), candidate, "VISION")
+                    val retryRes = executeChatCompletion(baseUrl, key, buildVisionBody(candidate, false), candidate, "VISION")
                     if (retryRes.isSuccess) {
                         settingsRepo?.setVisionModel(candidate)
                         lastResult = retryRes
@@ -427,29 +417,68 @@ class AiApiClient(
         )
     }
 
+    suspend fun fetchWordExample(
+        settings: AppSettings,
+        word: String,
+        zhMeaning: String
+    ): Result<Pair<String, String>> = withContext(Dispatchers.IO) {
+        val baseUrl = settings.effectiveTextBaseUrl().trimEnd('/')
+        val key = settings.effectiveTextApiKey()
+        if (key.isBlank()) return@withContext Result.failure(IllegalStateException("尚未配置 API Key"))
+        val bodyJson = buildJsonObject {
+            put("model", settings.textModel)
+            put("temperature", 0.3)
+            put("max_tokens", 120)
+            put("messages", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", "user")
+                    put(
+                        "content",
+                        "Give one natural everyday English sentence (6-10 words) using \"$word\" ($zhMeaning). Return ONLY JSON: {\"en\":\"...\",\"zh\":\"...\"}"
+                    )
+                })
+            })
+        }.toString()
+        executeChatCompletion(baseUrl, key, bodyJson, settings.textModel, "EXAMPLE").mapCatching { raw ->
+            val obj = json.parseToJsonElement(VisionResponseParser.stripCodeFences(raw)).jsonObject
+            val en = obj["en"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val zh = obj["zh"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (en.isBlank()) throw IllegalStateException("empty")
+            en to zh
+        }
+    }
+
     suspend fun generatePodcastScript(
         settings: AppSettings,
         topic: String,
         targetWords: List<String>,
-        avoidTopics: List<String> = emptyList()
+        avoidTopics: List<String> = emptyList(),
+        level: ListeningLevel = ListeningLevel.BEGINNER
     ): Result<String> = withContext(Dispatchers.IO) {
         val baseUrl = settings.effectiveTextBaseUrl().trimEnd('/')
         val key = settings.effectiveTextApiKey()
         if (key.isBlank()) return@withContext Result.failure(IllegalStateException("尚未配置文本 API Key"))
         val wordsBlock = if (targetWords.isEmpty()) "everyday connected speech phrases" else targetWords.joinToString(", ")
         val avoidBlock = if (avoidTopics.isEmpty()) "" else "\nAVOID repeating these recently covered episode titles/angles: ${avoidTopics.joinToString(" | ")}. Pick a fresh, specific everyday story or angle!\n"
+        val levelRule = when (level) {
+            ListeningLevel.BEGINNER -> "Use simple high-frequency vocabulary (top 2000 words), short clear sentences (6-11 words per turn), zero obscure idioms. Aim for 80% effortless comprehension."
+            ListeningLevel.INTERMEDIATE -> "Use natural everyday CET-4/6 English, relaxed phrasing, 10-16 words per turn, gently introduce 2 useful colloquial expressions."
+            ListeningLevel.NATIVE -> "Use authentic native podcast flow with contractions, witty banter, and natural idioms."
+        }
         val prompt = """
-            Write a warm, natural 2-host English mini-podcast episode (~1.5 minutes when spoken) about: "$topic".
+            Write a warm, natural 2-host English mini-podcast episode about: "$topic".
+            Difficulty requirement: $levelRule
             Naturally weave in these vocabulary items/phrases from the learner's real life: $wordsBlock.$avoidBlock
-            Return ONLY a valid JSON array (no markdown fences) of 8 to 10 short conversational turns:
+            Return ONLY a valid JSON array (no markdown fences) of 8 to 10 conversational turns:
             [
-              {"speaker":"A","en":"short natural spoken sentence","zh":"简洁自然中文"},
+              {"speaker":"A","en":"natural spoken sentence","zh":"简洁自然中文"},
               {"speaker":"B","en":"reply sentence","zh":"简洁自然中文"}
             ]
         """.trimIndent()
         val bodyJson = buildJsonObject {
             put("model", settings.textModel)
-            put("temperature", 0.8)
+            put("temperature", 0.78)
+            put("max_tokens", 900)
             put("messages", buildJsonArray {
                 add(buildJsonObject {
                     put("role", "user")

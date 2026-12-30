@@ -58,6 +58,7 @@ import com.echoflow.app.data.remote.ApiCostEstimator
 import com.echoflow.app.data.settings.ApiPreset
 import com.echoflow.app.data.settings.AppSettings
 import com.echoflow.app.data.settings.HomeStyle
+import com.echoflow.app.data.settings.ListeningLevel
 import com.echoflow.app.data.settings.SettingsRepository
 import com.echoflow.app.ui.components.AppleInsetTextFieldRow
 import com.echoflow.app.ui.components.AppleSegmentedControl
@@ -95,6 +96,7 @@ fun SettingsScreen(
     var visionModel by remember(settings.visionModel) { mutableStateOf(settings.visionModel) }
     var audioModel by remember(settings.audioModel) { mutableStateOf(settings.audioModel) }
     var podcastTopic by remember(settings.podcastTopic) { mutableStateOf(settings.podcastTopic) }
+    var podcastProxyUrl by remember(settings.podcastProxyUrl) { mutableStateOf(settings.podcastProxyUrl) }
     var showKey by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var testMessage by remember { mutableStateOf<String?>(null) }
@@ -531,7 +533,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("高级：手动指定模型", color = colors.muted, fontSize = 12.5.sp)
+                            Text("高级：模型与中转", color = colors.muted, fontSize = 12.5.sp)
                             Icon(
                                 imageVector = if (showAdvancedModels) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                                 contentDescription = if (showAdvancedModels) "收起" else "展开",
@@ -548,6 +550,16 @@ fun SettingsScreen(
                         AppleInsetTextFieldRow(label = "视觉模型", value = visionModel, onValueChange = { visionModel = it }, placeholder = "qwen-vl-plus")
                         InsetDivider(indentStart = 16.dp)
                         AppleInsetTextFieldRow(label = "听音模型", value = audioModel, onValueChange = { audioModel = it }, placeholder = "qwen-omni-turbo")
+                        InsetDivider(indentStart = 16.dp)
+                        AppleInsetTextFieldRow(
+                            label = "播客中转",
+                            value = podcastProxyUrl,
+                            onValueChange = {
+                                podcastProxyUrl = it
+                                scope.launch { settingsRepo.setPodcastProxyUrl(it) }
+                            },
+                            placeholder = "可选 https://.../proxy"
+                        )
                     }
                 }
             }
@@ -555,6 +567,15 @@ fun SettingsScreen(
             // Playback & Appearance (Apple Segmented Control + BloomingToggle!)
             InsetGroupedSection(header = "PLAYBACK & APPEARANCE") {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text("听力难度", color = colors.ink, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                    val levelList = ListeningLevel.entries
+                    val levelIdx = levelList.indexOfFirst { it.id == settings.listeningLevel }.coerceAtLeast(0)
+                    AppleSegmentedControl(
+                        options = levelList.map { it.label },
+                        selectedIndex = levelIdx,
+                        onSelect = { idx -> scope.launch { settingsRepo.setListeningLevel(levelList[idx]) } }
+                    )
+                    InsetDivider(indentStart = 0.dp)
                     DetentSpeedSlider(
                         speed = settings.ttsSpeed,
                         onSpeedChange = { s -> scope.launch { settingsRepo.setTtsSpeed(s) } }

@@ -88,6 +88,16 @@ enum class BuddyPersona(
     )
 }
 
+enum class ListeningLevel(val id: String, val label: String, val defaultSpeed: Float) {
+    BEGINNER("BEGINNER", "入门慢速", 0.85f),
+    INTERMEDIATE("INTERMEDIATE", "日常进阶", 0.95f),
+    NATIVE("NATIVE", "原声母语", 1.0f);
+
+    companion object {
+        fun fromId(id: String): ListeningLevel = entries.firstOrNull { it.id == id } ?: BEGINNER
+    }
+}
+
 enum class HomeStyle(val id: String, val label: String) {
     AURORA("AURORA", "光晕融合"),
     EDITORIAL("EDITORIAL", "杂志纸感");
@@ -111,6 +121,9 @@ data class AppSettings(
     val dailyGoalMinutes: Int = 10,
     val themeMode: String = "SYSTEM", // SYSTEM, LIGHT, DARK
     val homeStyle: String = HomeStyle.AURORA.id, // AURORA, EDITORIAL
+    val listeningLevel: String = ListeningLevel.BEGINNER.id, // BEGINNER, INTERMEDIATE, NATIVE
+    val bilingualCompanion: Boolean = true,
+    val podcastProxyUrl: String = "",
     val buddyPersona: String = BuddyPersona.CAFE_FRIEND.id,
     val captionTranslateMode: String = "OFFLINE_FIRST", // OFFLINE_FIRST, CLOUD_AI
     val voiceId: Int = 2, // KokoroVoice.BELLA in multi-lang v1.0
@@ -146,6 +159,9 @@ class SettingsRepository(private val context: Context) {
         val DAILY_GOAL_MIN = intPreferencesKey("daily_goal_min")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val HOME_STYLE = stringPreferencesKey("home_style")
+        val LISTENING_LEVEL = stringPreferencesKey("listening_level")
+        val BILINGUAL_COMPANION = booleanPreferencesKey("bilingual_companion")
+        val PODCAST_PROXY_URL = stringPreferencesKey("podcast_proxy_url")
         val BUDDY_PERSONA = stringPreferencesKey("buddy_persona")
         val CAPTION_TRANSLATE_MODE = stringPreferencesKey("caption_translate_mode")
         val VOICE_ID = intPreferencesKey("voice_id")
@@ -172,6 +188,9 @@ class SettingsRepository(private val context: Context) {
             dailyGoalMinutes = prefs[Keys.DAILY_GOAL_MIN] ?: 10,
             themeMode = prefs[Keys.THEME_MODE] ?: "SYSTEM",
             homeStyle = prefs[Keys.HOME_STYLE] ?: HomeStyle.AURORA.id,
+            listeningLevel = prefs[Keys.LISTENING_LEVEL] ?: ListeningLevel.BEGINNER.id,
+            bilingualCompanion = prefs[Keys.BILINGUAL_COMPANION] ?: true,
+            podcastProxyUrl = prefs[Keys.PODCAST_PROXY_URL] ?: "",
             buddyPersona = prefs[Keys.BUDDY_PERSONA] ?: BuddyPersona.CAFE_FRIEND.id,
             captionTranslateMode = prefs[Keys.CAPTION_TRANSLATE_MODE] ?: "OFFLINE_FIRST",
             voiceId = prefs[Keys.VOICE_ID] ?: 2,
@@ -249,6 +268,21 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setHomeStyle(style: HomeStyle) {
         context.dataStore.edit { it[Keys.HOME_STYLE] = style.id }
+    }
+
+    suspend fun setListeningLevel(level: ListeningLevel) {
+        context.dataStore.edit {
+            it[Keys.LISTENING_LEVEL] = level.id
+            it[Keys.TTS_SPEED] = level.defaultSpeed
+        }
+    }
+
+    suspend fun setBilingualCompanion(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.BILINGUAL_COMPANION] = enabled }
+    }
+
+    suspend fun setPodcastProxyUrl(url: String) {
+        context.dataStore.edit { it[Keys.PODCAST_PROXY_URL] = url.trim().trimEnd('/') }
     }
 
     suspend fun setBuddyPersona(personaId: String) {

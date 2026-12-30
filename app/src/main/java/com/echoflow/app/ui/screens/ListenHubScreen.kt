@@ -158,6 +158,11 @@ fun ListenHubScreen(
     var customRssUrl by remember { mutableStateOf("") }
     var feedFetchLimit by remember { mutableIntStateOf(8) }
     val artworkMap = remember { mutableStateMapOf<String, String>() }
+    var globalReachable by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        globalReachable = RssPodcastClient.probeGlobalReachable()
+    }
 
     LaunchedEffect(selectedCategory) {
         RssPodcastClient.feedsForCategory(selectedCategory).forEach { feed ->
@@ -226,7 +231,12 @@ fun ListenHubScreen(
         loadingRss = true
         fetchJob = scope.launch {
             try {
-                val res = RssPodcastClient.fetchEpisodes(feed, limit = limit, forceRefresh = forceRefresh)
+                val res = RssPodcastClient.fetchEpisodes(
+                    feed = feed,
+                    limit = limit,
+                    forceRefresh = forceRefresh,
+                    proxyBase = settings.podcastProxyUrl
+                )
                 loadingRss = false
                 res.fold(
                     onSuccess = { eps ->
@@ -298,82 +308,13 @@ fun ListenHubScreen(
 
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(top = 114.dp, bottom = 116.dp),
+            contentPadding = PaddingValues(
+                top = 114.dp,
+                bottom = if (playback.audioSource.isNotBlank()) 192.dp else 116.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            // Active background lockscreen mini-player bar
-            if (playback.audioSource.isNotBlank()) {
-                item {
-                    Row(
-                        modifier = Modifier
-                            .padding(horizontal = 20.dp)
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(if (colors.isDark) colors.surfaceSubtle else colors.ink)
-                            .clickable {
-                                onOpenAudioDetail(
-                                    AudioEntryEntity(
-                                        id = playback.entryId,
-                                        title = playback.title,
-                                        subtitle = playback.subtitle,
-                                        sourceType = "RSS",
-                                        audioPathOrUrl = playback.audioSource,
-                                        coverColorInt = 0xFF1F2937.toInt(),
-                                        durationMs = playback.durationMs.toLong(),
-                                        transcriptJson = playback.transcriptJson
-                                    )
-                                )
-                            }
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(colors.cobalt)
-                                .clickable { EchoPlaybackService.togglePlayPause(context) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = "播/停",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = playback.title.ifBlank { "正在播放" },
-                                color = Color.White,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
-                            )
-                            Text(
-                                text = playback.sandwichStatus ?: "后台播放中",
-                                color = Color.White.copy(alpha = 0.72f),
-                                fontSize = 11.5.sp,
-                                maxLines = 1
-                            )
-                        }
-                        IconButton(
-                            onClick = { EchoPlaybackService.triggerSandwich(context) },
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Replay5,
-                                contentDescription = "三明治",
-                                tint = Color(0xFF93C5FD),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
             // Fluidly animated Row-1 tab viewport (replaces abrupt conditional swaps!)
             item {
                 AnimatedContent(
@@ -482,8 +423,13 @@ fun ListenHubScreen(
                                 },
                                 label = "cat_carousel_motion"
                             ) { (cat, isSearch) ->
-                                val feedsNow = remember(cat, isSearch, appleResults, searchQuery) {
-                                    val base = if (isSearch) appleResults else RssPodcastClient.feedsForCategory(cat)
+                                val feedsNow = remember(cat, isSearch, appleResults, searchQuery, settings.listeningLevel, globalReachable, settings.podcastProxyUrl) {
+                                    val base = if (isSearch) appleResults else RssPodcastClient.feedsSortedForUser(
+                                        category = cat,
+                                        listeningLevelId = settings.listeningLevel,
+                                        globalReachable = globalReachable,
+                                        proxyBase = settings.podcastProxyUrl
+                                    )
                                     val q = searchQuery.trim().lowercase()
                                     if (q.isEmpty()) base else base.filter { it.name.lowercase().contains(q) || it.level.lowercase().contains(q) }
                                 }
@@ -528,10 +474,7 @@ fun ListenHubScreen(
                                                     animationSpec = tween(220),
                                                     label = "cover_alpha_${feed.id}"
                                                 )
-                                                PodcastEditorialCover(
-                                                    feed = feed,
-                                                    selected = isSelected,
-                                                    artworkUrl = artworkMap[feed.name] ?: feed.artworkUrl,
+                                                Box(
                                                     modifier = Modifier
                                                         .width(142.dp)
                                                         .height(182.dp)
@@ -542,7 +485,28 @@ fun ListenHubScreen(
                                                             alpha = cardAlpha
                                                         }
                                                         .clickable { loadFeed(feed) }
-                                                )
+                                                ) {
+                                                    PodcastEditorialCover(
+                                                        feed = feed,
+                                                        selected = isSelected,
+                                                        artworkUrl = artworkMap[feed.name] ?: feed.artworkUrl,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                    if (!feed.domesticDirect && !globalReachable && settings.podcastProxyUrl.isBlank()) {
+                                                        Text(
+                                                            text = "需加速",
+                                                            color = Color.White.copy(alpha = 0.92f),
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopEnd)
+                                                                .padding(8.dp)
+                                                                .clip(CircleShape)
+                                                                .background(Color.Black.copy(alpha = 0.48f))
+                                                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -580,7 +544,7 @@ fun ListenHubScreen(
                                         ) {
                                             CircularProgressIndicator(color = colors.cobalt, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                                             Spacer(modifier = Modifier.width(10.dp))
-                                            Text("正在快速拉取 ${activeFeed?.name ?: ""} 最新单集（最多 10 秒）...", color = colors.muted, fontSize = 12.5.sp)
+                                            Text("正在拉取 ${activeFeed?.name ?: ""}...", color = colors.muted, fontSize = 12.5.sp)
                                         }
                                         2 -> Column(
                                             modifier = Modifier
@@ -741,27 +705,31 @@ fun ListenHubScreen(
                                                             IconButton(
                                                                 onClick = {
                                                                     onShowToast("开始离线缓存单集...")
-                                                                    scope.launch {
-                                                                        val dest = File(context.filesDir, "podcasts/rss_${System.currentTimeMillis()}.mp3")
-                                                                        val dlRes = RssPodcastClient.downloadAudio(ep.audioUrl, dest)
-                                                                        dlRes.fold(
-                                                                            onSuccess = { file ->
-                                                                                dao.insertAudioEntry(
-                                                                                    AudioEntryEntity(
-                                                                                        title = ep.title,
-                                                                                        subtitle = "${ep.feedName} · 已离线缓存",
-                                                                                        sourceType = "RSS",
-                                                                                        audioPathOrUrl = file.absolutePath,
-                                                                                        coverColorInt = 0xFF1F2937.toInt(),
-                                                                                        durationMs = 360_000L,
-                                                                                        transcriptJson = "[]"
-                                                                                    )
+                                                                scope.launch {
+                                                                    val dest = File(context.filesDir, "podcasts/rss_${System.currentTimeMillis()}.mp3")
+                                                                    val dlRes = RssPodcastClient.downloadAudio(
+                                                                        url = ep.audioUrl,
+                                                                        destFile = dest,
+                                                                        proxyBase = settings.podcastProxyUrl
+                                                                    )
+                                                                    dlRes.fold(
+                                                                        onSuccess = { file ->
+                                                                            dao.insertAudioEntry(
+                                                                                AudioEntryEntity(
+                                                                                    title = ep.title,
+                                                                                    subtitle = "${ep.feedName} · 已离线",
+                                                                                    sourceType = "RSS",
+                                                                                    audioPathOrUrl = file.absolutePath,
+                                                                                    coverColorInt = 0xFF1F2937.toInt(),
+                                                                                    durationMs = 360_000L,
+                                                                                    transcriptJson = "[]"
                                                                                 )
-                                                                                onShowToast("已缓存到离线库，地铁没网也能听")
-                                                                            },
-                                                                            onFailure = { err -> onShowToast(err.message ?: "缓存失败") }
-                                                                        )
-                                                                    }
+                                                                            )
+                                                                            onShowToast("已离线缓存")
+                                                                        },
+                                                                        onFailure = { err -> onShowToast(err.message ?: "缓存失败") }
+                                                                    )
+                                                                }
                                                                 },
                                                                 modifier = Modifier.size(40.dp)
                                                             ) {
@@ -805,7 +773,7 @@ fun ListenHubScreen(
                                             .background(bg)
                                             .clickable {
                                                 scope.launch { settingsRepo.setPodcastTopic(style) }
-                                                onShowToast("下次在「今日」生成双人播客将按「$style」风格")
+                                                onShowToast("已设为「$style」")
                                             }
                                             .padding(horizontal = 14.dp, vertical = 7.dp),
                                         contentAlignment = Alignment.Center

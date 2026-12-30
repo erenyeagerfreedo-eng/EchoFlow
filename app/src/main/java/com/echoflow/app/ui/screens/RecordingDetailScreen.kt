@@ -7,10 +7,13 @@ import android.media.MediaPlayer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -36,6 +39,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.CompareArrows
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -217,11 +222,15 @@ fun RecordingDetailScreen(
             durationMs = durationMs,
             hasMediaSource = hasMediaSource,
             speed = speed,
-            sandwichStatus = sandwichStatus,
+            bilingualMode = if (isCurrentServiceTrack) playback.bilingualMode else settings.bilingualCompanion,
+            sandwichStatus = sandwichStatus ?: (if (isCurrentServiceTrack) playback.companionStatus else null),
             blindMode = blindMode,
             loopCurrentSeg = loopCurrentSeg,
             isRecordingShadow = isRecordingShadow,
             isComparing = isComparing,
+            onToggleBilingual = { next ->
+                EchoPlaybackService.setBilingualMode(context, next)
+            },
             onTogglePlay = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 if (hasMediaSource) {
@@ -431,11 +440,13 @@ private fun RecordingPlayerCard(
     durationMs: Int,
     hasMediaSource: Boolean,
     speed: Float,
+    bilingualMode: Boolean,
     sandwichStatus: String?,
     blindMode: Boolean,
     loopCurrentSeg: Boolean,
     isRecordingShadow: Boolean,
     isComparing: Boolean,
+    onToggleBilingual: (Boolean) -> Unit,
     onTogglePlay: () -> Unit,
     onSeek: (Int) -> Unit,
     onTriggerSandwich: () -> Unit,
@@ -446,6 +457,8 @@ private fun RecordingPlayerCard(
     onSpeedChange: (Float) -> Unit
 ) {
     val colors = EchoTheme.colors
+    var showMoreControls by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -493,55 +506,130 @@ private fun RecordingPlayerCard(
         }
 
         Spacer(modifier = Modifier.height(10.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .weight(1.4f)
+                    .height(44.dp)
+                    .clip(CircleShape)
+                    .background(colors.surfaceSubtle)
+                    .padding(3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clip(CircleShape)
+                        .background(if (bilingualMode) colors.ink else colors.surfaceSubtle)
+                        .clickable { onToggleBilingual(true) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "中英伴听",
+                        color = if (bilingualMode) colors.canvas else colors.muted,
+                        fontSize = 12.sp,
+                        fontWeight = if (bilingualMode) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clip(CircleShape)
+                        .background(if (!bilingualMode) colors.ink else colors.surfaceSubtle)
+                        .clickable { onToggleBilingual(false) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "纯英精听",
+                        color = if (!bilingualMode) colors.canvas else colors.muted,
+                        fontSize = 12.sp,
+                        fontWeight = if (!bilingualMode) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+            }
             PlayerActionChip(
                 label = "三明治",
                 icon = Icons.Rounded.Replay5,
                 active = sandwichStatus != null,
                 onClick = onTriggerSandwich,
-                modifier = Modifier.weight(1f)
-            )
-            PlayerActionChip(
-                label = if (blindMode) "盲听中" else "盲听",
-                icon = if (blindMode) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                active = blindMode,
-                onClick = onToggleBlind,
-                modifier = Modifier.weight(1f)
-            )
-            PlayerActionChip(
-                label = "循环",
-                icon = Icons.Rounded.RepeatOne,
-                active = loopCurrentSeg,
-                onClick = onToggleLoop,
-                modifier = Modifier.weight(0.9f)
-            )
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PlayerActionChip(
-                label = if (isRecordingShadow) "停录跟读" else "跟读录音",
-                icon = if (isRecordingShadow) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                active = isRecordingShadow,
-                onClick = onToggleShadowRecord,
-                modifier = Modifier.weight(1f)
-            )
-            PlayerActionChip(
-                label = if (isComparing) "对比中..." else "交替对比",
-                icon = Icons.AutoMirrored.Rounded.CompareArrows,
-                active = isComparing,
-                onClick = onAlternatingCompare,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(0.75f)
             )
         }
 
         sandwichStatus?.let { status ->
             Spacer(modifier = Modifier.height(8.dp))
-            Text(status, color = colors.cobalt, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp)
+            Text(status, color = colors.cobalt, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, maxLines = 2)
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-        DetentSpeedSlider(speed = speed, onSpeedChange = onSpeedChange)
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { showMoreControls = !showMoreControls }
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = String.format("倍速 %.2fx · 更多控制", speed),
+                color = colors.muted,
+                fontSize = 12.sp
+            )
+            Icon(
+                imageVector = if (showMoreControls) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = if (showMoreControls) "收起" else "展开",
+                tint = colors.subtleInk,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showMoreControls,
+            enter = fadeIn(tween(160)) + expandVertically(tween(200)),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(180))
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(modifier = Modifier.height(6.dp))
+                DetentSpeedSlider(speed = speed, onSpeedChange = onSpeedChange)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PlayerActionChip(
+                        label = if (blindMode) "盲听中" else "盲听",
+                        icon = if (blindMode) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        active = blindMode,
+                        onClick = onToggleBlind,
+                        modifier = Modifier.weight(1f)
+                    )
+                    PlayerActionChip(
+                        label = "循环",
+                        icon = Icons.Rounded.RepeatOne,
+                        active = loopCurrentSeg,
+                        onClick = onToggleLoop,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PlayerActionChip(
+                        label = if (isRecordingShadow) "停录跟读" else "跟读录音",
+                        icon = if (isRecordingShadow) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                        active = isRecordingShadow,
+                        onClick = onToggleShadowRecord,
+                        modifier = Modifier.weight(1f)
+                    )
+                    PlayerActionChip(
+                        label = if (isComparing) "对比中..." else "交替对比",
+                        icon = Icons.AutoMirrored.Rounded.CompareArrows,
+                        active = isComparing,
+                        onClick = onAlternatingCompare,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -573,7 +661,7 @@ private fun RecordingTranscriptSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("耳机播/停，下一曲「三明治」", color = colors.subtleInk, fontSize = 11.5.sp)
+                Text("全文 ${segments.size} 句", color = colors.subtleInk, fontSize = 11.5.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = "复制全文",
@@ -615,7 +703,7 @@ private fun RecordingTranscriptSection(
                 item {
                     Box(modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
                         Text(
-                            if (isRemoteUrl) "播客原音频直接播放中（可切实时内录抓取双语字幕）" else "没有匹配的字幕句子",
+                            if (isRemoteUrl) "播放中 · 无预设字幕" else "无匹配字幕",
                             color = colors.muted,
                             fontSize = 13.sp
                         )

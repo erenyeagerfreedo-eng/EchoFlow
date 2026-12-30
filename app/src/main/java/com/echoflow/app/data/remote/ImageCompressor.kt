@@ -23,7 +23,8 @@ data class SavedCompressedImage(
 )
 
 object ImageCompressor {
-    private const val MAX_DIMENSION = 1024
+    private const val MAX_DISPLAY_DIMENSION = 1080
+    private const val MAX_API_DIMENSION = 640
     private const val DEFAULT_MUTED_TINT = 0xFF7A5642.toInt()
 
     fun compressAndSaveFromUri(context: Context, uri: Uri): SavedCompressedImage {
@@ -42,7 +43,7 @@ object ImageCompressor {
         context.contentResolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, boundsOpts)
         }
-        val sampleSize = computeInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, MAX_DIMENSION)
+        val sampleSize = computeInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, MAX_DISPLAY_DIMENSION)
         val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
         val decoded = context.contentResolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, decodeOpts)
@@ -62,7 +63,7 @@ object ImageCompressor {
         }
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(sourceFile.absolutePath, boundsOpts)
-        val sampleSize = computeInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, MAX_DIMENSION)
+        val sampleSize = computeInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, MAX_DISPLAY_DIMENSION)
         val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
         val decoded = BitmapFactory.decodeFile(sourceFile.absolutePath, decodeOpts)
             ?: error("无法读取拍摄照片")
@@ -136,23 +137,23 @@ object ImageCompressor {
     }
 
     private fun finalizeBitmap(context: Context, input: Bitmap): SavedCompressedImage {
-        val scaled = scaleDown(input, MAX_DIMENSION)
-        val palette = Palette.from(scaled).generate()
-        val rawColor = palette.getMutedColor(palette.getDominantColor(DEFAULT_MUTED_TINT))
-        val mutedColor = dampenSaturation(rawColor)
-
-        val baos = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 82, baos)
-        val jpegBytes = baos.toByteArray()
-
+        val displayBmp = scaleDown(input, MAX_DISPLAY_DIMENSION)
         val dir = File(context.filesDir, "snaps").apply { mkdirs() }
         val file = File(dir, "snap_${System.currentTimeMillis()}.jpg")
-        FileOutputStream(file).use { it.write(jpegBytes) }
+        FileOutputStream(file).use { out ->
+            displayBmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        }
+
+        // 发送给视觉 API 的极速轻量副本（640px + 70% 画质，视觉 token 直接砍半）
+        val apiBmp = scaleDown(displayBmp, MAX_API_DIMENSION)
+        val baos = ByteArrayOutputStream()
+        apiBmp.compress(Bitmap.CompressFormat.JPEG, 70, baos)
+        val jpegBytes = baos.toByteArray()
 
         return SavedCompressedImage(
             file = file,
             jpegBytes = jpegBytes,
-            dominantColorInt = mutedColor
+            dominantColorInt = DEFAULT_MUTED_TINT
         )
     }
 

@@ -132,4 +132,18 @@ class VisionResponseParserTest {
         assertEquals(980, item.bboxXmax)
         assertEquals(180, item.bboxYmax)
     }
+
+    @Test
+    fun recoversCompleteItemsFromTruncatedJson() {
+        val raw = """
+            {"scene_summary_en":"Study desk items","scene_summary_zh":"书桌物品","items":[
+              {"word":"correction tape","ipa":"/kəˈrekʃən teɪp/","zh":"修正带","point":{"x":540,"y":360}},
+              {"word":"wireless earbuds","ipa":"/ˈwaɪərləs ˈɪrbʌdz/","zh":"无线耳机","point":{"x":480,"y":620}},
+              {"word":"gel pen","zh":"中性笔","point":{"x":30
+        """.trimIndent()
+        val result = VisionResponseParser.parsePhotoJson(raw, xyOrderBbox = true)
+        assertEquals(2, result.items.size)
+        assertEquals("correction tape", result.items[0].word)
+        assertEquals("wireless earbuds", result.items[1].word)
+    }
 }

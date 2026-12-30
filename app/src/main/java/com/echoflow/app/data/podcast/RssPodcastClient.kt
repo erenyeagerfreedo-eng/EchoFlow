@@ -23,11 +23,11 @@ enum class PodcastCategory(
     val label: String,
     val subtitle: String
 ) {
-    DAILY("daily", "日常", "生活高频口语"),
-    NEWS("news", "新闻", "国际短讯 · 咬字清晰"),
-    TALK("talk", "脱口秀", "喜剧接梗 · 地道连读"),
-    TECH("tech", "科技职场", "AI · 硅谷 · 效率"),
-    STORIES("stories", "故事科普", "TED · 人文 · 冷知识")
+    DAILY("daily", "日常", "生活口语"),
+    NEWS("news", "新闻", "时事短讯"),
+    TALK("talk", "脱口秀", "幽默连读"),
+    TECH("tech", "科技职场", "AI 与效率"),
+    STORIES("stories", "故事科普", "人文与演讲")
 }
 
 data class PodcastFeed(
@@ -37,7 +37,9 @@ data class PodcastFeed(
     val accent: String,
     val rssUrl: String,
     val category: PodcastCategory = PodcastCategory.DAILY,
-    val artworkUrl: String = ""
+    val artworkUrl: String = "",
+    val domesticDirect: Boolean = false,
+    val difficulty: String = "INTERMEDIATE"
 )
 
 data class RssEpisode(
@@ -55,11 +57,31 @@ data class RssEpisode(
 object RssXmlParser {
     private val itemRegex = Regex("<item[\\s>]([\\s\\S]*?)</item>", RegexOption.IGNORE_CASE)
     private val enclosureRegex = Regex("<enclosure[^>]*url=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+    private val podtracRegex = Regex("^https?://(?:dts|www)\\.podtrac\\.com/(?:pts/)?redirect\\.(?:mp3|m4a|aac)/(.+)$", RegexOption.IGNORE_CASE)
+    private val podderRegex = Regex("^https?://traffic\\.megaphone\\.fm/", RegexOption.IGNORE_CASE)
+
+    fun unwrapTrackingRedirect(rawUrl: String): String {
+        val url = rawUrl.trim()
+        podtracRegex.find(url)?.let { match ->
+            val target = match.groupValues[1].trimStart('/')
+            return if (target.startsWith("http://", true) || target.startsWith("https://", true)) {
+                target
+            } else {
+                "https://$target"
+            }
+        }
+        if (url.contains("podderapp.com/", ignoreCase = true)) {
+            val idx = url.indexOf("https://", startIndex = 8)
+            if (idx > 0) return url.substring(idx)
+        }
+        return url
+    }
 
     fun parseEpisodes(xml: String, feedName: String, limit: Int = 12): List<RssEpisode> {
         return itemRegex.findAll(xml).take(limit).mapNotNull { match ->
             val block = match.groupValues[1]
-            val audioUrl = enclosureRegex.find(block)?.groupValues?.get(1)?.trim() ?: return@mapNotNull null
+            val rawAudioUrl = enclosureRegex.find(block)?.groupValues?.get(1)?.trim() ?: return@mapNotNull null
+            val audioUrl = unwrapTrackingRedirect(rawAudioUrl)
             val title = extractTag(block, "title").cleanHtml().ifBlank { "Untitled Episode" }
             val desc = extractTag(block, "itunes:summary")
                 .ifBlank { extractTag(block, "description") }
@@ -136,7 +158,9 @@ object ApplePodcastSearchParser {
                     accent = genre.take(10).ifBlank { "原声" },
                     rssUrl = feedUrl,
                     category = guessedCategory,
-                    artworkUrl = artwork
+                    artworkUrl = artwork,
+                    domesticDirect = false,
+                    difficulty = "NATIVE"
                 )
             }
         } catch (_: Exception) {
@@ -148,33 +172,221 @@ object ApplePodcastSearchParser {
 object RssPodcastClient {
     val curatedFeeds = listOf(
         // ── 日常 (Daily) ──
-        PodcastFeed("all_ears", "All Ears English", "中级日常", "美音", "https://feeds.megaphone.fm/allearsenglish", PodcastCategory.DAILY),
-        PodcastFeed("culips", "Culips Everyday English", "生活口语", "美音", "https://feeds.buzzsprout.com/1950705.rss", PodcastCategory.DAILY),
-        PodcastFeed("espresso", "Espresso English", "短平快口语", "美音", "https://feeds.libsyn.com/61922/rss", PodcastCategory.DAILY),
+        PodcastFeed(
+            id = "cri_drive",
+            name = "China Drive",
+            level = "直连日常",
+            accent = "多元",
+            rssUrl = "https://feed.cri.cn/rss/4bb748e6-85d8-41db-b20c-4f57ce5f65a6.xml",
+            category = PodcastCategory.DAILY,
+            domesticDirect = true,
+            difficulty = "BEGINNER"
+        ),
+        PodcastFeed(
+            id = "cgtn_roundtable",
+            name = "Round Table China",
+            level = "直连圆桌",
+            accent = "多元",
+            rssUrl = "https://cgtn-radio-data.cgtn.com/rss/programother/106",
+            category = PodcastCategory.DAILY,
+            domesticDirect = true,
+            difficulty = "INTERMEDIATE"
+        ),
+        PodcastFeed(
+            id = "culips",
+            name = "Culips Everyday English",
+            level = "生活口语",
+            accent = "美音",
+            rssUrl = "https://esl.culips.com/feed/podcast/",
+            category = PodcastCategory.DAILY,
+            domesticDirect = false,
+            difficulty = "BEGINNER"
+        ),
+        PodcastFeed(
+            id = "espresso",
+            name = "Espresso English",
+            level = "短平快口语",
+            accent = "美音",
+            rssUrl = "https://rss.libsyn.com/shows/56803/destinations/212704.xml",
+            category = PodcastCategory.DAILY,
+            domesticDirect = false,
+            difficulty = "BEGINNER"
+        ),
+        PodcastFeed(
+            id = "all_ears",
+            name = "All Ears English",
+            level = "中级日常",
+            accent = "美音",
+            rssUrl = "https://feeds.megaphone.fm/allearsenglish",
+            category = PodcastCategory.DAILY,
+            domesticDirect = false,
+            difficulty = "INTERMEDIATE"
+        ),
 
         // ── 新闻 (News) ──
-        PodcastFeed("bbc_6min", "BBC 6 Minute English", "过渡精听", "英音", "https://feeds.bbci.co.uk/learningenglish/english/features/6-minute-english/rss", PodcastCategory.NEWS),
-        PodcastFeed("npr_upfirst", "NPR Up First", "晨间短讯", "美音", "https://feeds.npr.org/510318/podcast.xml", PodcastCategory.NEWS),
-        PodcastFeed("cnn_5things", "CNN 5 Things", "5 分钟时事", "美音", "https://feeds.megaphone.fm/WMHY3977328265", PodcastCategory.NEWS),
+        PodcastFeed(
+            id = "cri_news",
+            name = "News & Reports",
+            level = "直连短讯",
+            accent = "清晰",
+            rssUrl = "https://feed.cri.cn/rss/3750bb9a-3b39-4c96-a465-77877e9833a9.xml",
+            category = PodcastCategory.NEWS,
+            domesticDirect = true,
+            difficulty = "INTERMEDIATE"
+        ),
+        PodcastFeed(
+            id = "melding_world",
+            name = "World Today",
+            level = "直连时事",
+            accent = "多元",
+            rssUrl = "https://aezfm.meldingcloud.com/rss/program/46",
+            category = PodcastCategory.NEWS,
+            domesticDirect = true,
+            difficulty = "INTERMEDIATE"
+        ),
+        PodcastFeed(
+            id = "bbc_6min",
+            name = "BBC 6 Minute English",
+            level = "过渡精听",
+            accent = "英音",
+            rssUrl = "https://podcasts.files.bbci.co.uk/p02pc9tn.rss",
+            category = PodcastCategory.NEWS,
+            domesticDirect = false,
+            difficulty = "BEGINNER"
+        ),
+        PodcastFeed(
+            id = "npr_upfirst",
+            name = "NPR Up First",
+            level = "晨间短讯",
+            accent = "美音",
+            rssUrl = "https://feeds.npr.org/510318/podcast.xml",
+            category = PodcastCategory.NEWS,
+            domesticDirect = false,
+            difficulty = "NATIVE"
+        ),
 
         // ── 脱口秀 (Talk Show) ──
-        PodcastFeed("lukes", "Luke's English", "英伦脱口秀", "英音", "https://feeds.acast.com/public/shows/62b0ada25c7ea10012f541cb", PodcastCategory.TALK),
-        PodcastFeed("fish", "No Such Thing As A Fish", "冷幽默接梗", "英音", "https://audioboom.com/channels/2399216.rss", PodcastCategory.TALK),
-        PodcastFeed("conan", "Conan Needs A Friend", "美式名人脱口秀", "美音", "https://feeds.simplecast.com/dHoohVNH", PodcastCategory.TALK),
+        PodcastFeed(
+            id = "cri_soundstage",
+            name = "The Sound Stage",
+            level = "直连闲聊",
+            accent = "多元",
+            rssUrl = "https://feed.cri.cn/rss/c02ed55c-ce42-4ddc-8d63-af3b8170568d.xml",
+            category = PodcastCategory.TALK,
+            domesticDirect = true,
+            difficulty = "INTERMEDIATE"
+        ),
+        PodcastFeed(
+            id = "lukes",
+            name = "Luke's English",
+            level = "英伦脱口秀",
+            accent = "英音",
+            rssUrl = "https://feeds.acast.com/public/shows/62b0ada25c7ea10012f541cb",
+            category = PodcastCategory.TALK,
+            domesticDirect = false,
+            difficulty = "INTERMEDIATE"
+        ),
+        PodcastFeed(
+            id = "conan",
+            name = "Conan Needs A Friend",
+            level = "名人脱口秀",
+            accent = "美音",
+            rssUrl = "https://feeds.simplecast.com/dHoohVNH",
+            category = PodcastCategory.TALK,
+            domesticDirect = false,
+            difficulty = "NATIVE"
+        ),
 
         // ── 科技职场 (Tech & Work) ──
-        PodcastFeed("hard_fork", "Hard Fork", "AI 与硅谷", "美音", "https://feeds.simplecast.com/l2i9YnTd", PodcastCategory.TECH),
-        PodcastFeed("waveform", "Waveform (MKBHD)", "数码科技", "美音", "https://feeds.megaphone.fm/STU4418364045", PodcastCategory.TECH),
-        PodcastFeed("hbr_ideacast", "HBR IdeaCast", "职场管理", "美音", "https://feeds.harvardbusiness.org/harvardbusiness/ideacast", PodcastCategory.TECH),
+        PodcastFeed(
+            id = "skills360",
+            name = "Business Skills 360",
+            level = "职场精听",
+            accent = "美音",
+            rssUrl = "https://feeds.feedburner.com/Skills360",
+            category = PodcastCategory.TECH,
+            domesticDirect = false,
+            difficulty = "BEGINNER"
+        ),
+        PodcastFeed(
+            id = "hard_fork",
+            name = "Hard Fork",
+            level = "AI 与硅谷",
+            accent = "美音",
+            rssUrl = "https://feeds.simplecast.com/l2i9YnTd",
+            category = PodcastCategory.TECH,
+            domesticDirect = false,
+            difficulty = "NATIVE"
+        ),
+        PodcastFeed(
+            id = "hbr_ideacast",
+            name = "HBR IdeaCast",
+            level = "职场管理",
+            accent = "美音",
+            rssUrl = "https://feeds.harvardbusiness.org/harvardbusiness/ideacast",
+            category = PodcastCategory.TECH,
+            domesticDirect = false,
+            difficulty = "NATIVE"
+        ),
 
         // ── 故事科普 (Stories & Ideas) ──
-        PodcastFeed("ted_daily", "TED Talks Daily", "进阶演讲", "多元", "https://feeds.acast.com/public/shows/67587e77c705e441797aff96", PodcastCategory.STORIES),
-        PodcastFeed("sysk", "Stuff You Should Know", "万物科普", "美音", "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/a91018a4-ea4f-4130-bf55-ae270180c327/44710ecc-10bb-48d1-93c7-ae270180c33e/podcast.rss", PodcastCategory.STORIES),
-        PodcastFeed("99pi", "99% Invisible", "设计与人文", "美音", "https://feeds.simplecast.com/BqbsxVfO", PodcastCategory.STORIES)
+        PodcastFeed(
+            id = "speak_now",
+            name = "Speak English Now",
+            level = "慢速故事",
+            accent = "美音",
+            rssUrl = "https://rss.libsyn.com/shows/95915/destinations/491662.xml",
+            category = PodcastCategory.STORIES,
+            domesticDirect = false,
+            difficulty = "BEGINNER"
+        ),
+        PodcastFeed(
+            id = "curious_minds",
+            name = "Curious Minds",
+            level = "慢速科普",
+            accent = "英音",
+            rssUrl = "https://feeds.transistor.fm/leonardo-english-english-language-learning-for-curious-minds",
+            category = PodcastCategory.STORIES,
+            domesticDirect = false,
+            difficulty = "INTERMEDIATE"
+        ),
+        PodcastFeed(
+            id = "ted_daily",
+            name = "TED Talks Daily",
+            level = "进阶演讲",
+            accent = "多元",
+            rssUrl = "https://feeds.acast.com/public/shows/67587e77c705e441797aff96",
+            category = PodcastCategory.STORIES,
+            domesticDirect = false,
+            difficulty = "NATIVE"
+        )
     )
 
     fun feedsForCategory(category: PodcastCategory): List<PodcastFeed> =
         curatedFeeds.filter { it.category == category }
+
+    fun feedsSortedForUser(
+        category: PodcastCategory,
+        listeningLevelId: String,
+        globalReachable: Boolean,
+        proxyBase: String
+    ): List<PodcastFeed> {
+        val preferDomesticFirst = !globalReachable && proxyBase.isBlank()
+        return feedsForCategory(category).sortedWith(
+            compareByDescending<PodcastFeed> { if (preferDomesticFirst) it.domesticDirect else false }
+                .thenByDescending { it.difficulty == listeningLevelId }
+                .thenByDescending { it.domesticDirect }
+        )
+    }
+
+    fun rewriteWithProxy(targetUrl: String, proxyBase: String): String {
+        val cleanProxy = proxyBase.trim().trimEnd('/')
+        if (cleanProxy.isEmpty() || targetUrl.startsWith(cleanProxy, ignoreCase = true)) {
+            return targetUrl
+        }
+        val encoded = URLEncoder.encode(targetUrl, "UTF-8")
+        return if (cleanProxy.contains("?")) "$cleanProxy&url=$encoded" else "$cleanProxy?url=$encoded"
+    }
 
     private val episodeCache = object : LinkedHashMap<String, List<RssEpisode>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<RssEpisode>>?): Boolean = size > 12
@@ -183,20 +395,17 @@ object RssPodcastClient {
 
     fun cachedArtwork(feedName: String): String = artworkCache[feedName].orEmpty()
 
-    suspend fun lookupArtworkUrl(feedName: String): String = withContext(Dispatchers.IO) {
-        artworkCache[feedName]?.let { return@withContext it }
-        val found = searchApplePodcasts(feedName, limit = 1).getOrNull()?.firstOrNull()?.artworkUrl.orEmpty()
-        val hiRes = if (found.contains("100x100")) found.replace("100x100", "600x600") else found
-        if (hiRes.startsWith("http")) {
-            artworkCache[feedName] = hiRes
-        }
-        hiRes
-    }
+    private val probeClient = OkHttpClient.Builder()
+        .callTimeout(1800, TimeUnit.MILLISECONDS)
+        .connectTimeout(1500, TimeUnit.MILLISECONDS)
+        .readTimeout(1500, TimeUnit.MILLISECONDS)
+        .followRedirects(false)
+        .build()
 
     private val client = OkHttpClient.Builder()
-        .callTimeout(20, TimeUnit.SECONDS)
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(16, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
@@ -213,10 +422,29 @@ object RssPodcastClient {
         .followRedirects(true)
         .build()
 
-    /**
-     * Reads only the leading prefix of a podcast RSS XML stream (max 220 KB or targetItems + 1 closing </item> tags),
-     * preventing multi-megabyte full-archive downloads from hanging on mobile networks.
-     */
+    suspend fun probeGlobalReachable(): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("https://podcasts.files.bbci.co.uk/p02pc9tn.rss")
+                .head()
+                .addHeader("User-Agent", "EchoFlow/2.0 (Android)")
+                .build()
+            probeClient.newCall(req).execute().use { resp ->
+                resp.code in 200..399
+            }
+        }.getOrDefault(false)
+    }
+
+    suspend fun lookupArtworkUrl(feedName: String): String = withContext(Dispatchers.IO) {
+        artworkCache[feedName]?.let { return@withContext it }
+        val found = searchApplePodcasts(feedName, limit = 1).getOrNull()?.firstOrNull()?.artworkUrl.orEmpty()
+        val hiRes = if (found.contains("100x100")) found.replace("100x100", "600x600") else found
+        if (hiRes.startsWith("http")) {
+            artworkCache[feedName] = hiRes
+        }
+        hiRes
+    }
+
     private fun readBoundedRssPrefix(input: InputStream, maxBytes: Int = 220 * 1024, targetItems: Int = 10): String {
         val out = ByteArrayOutputStream(32 * 1024)
         val buffer = ByteArray(8 * 1024)
@@ -249,20 +477,20 @@ object RssPodcastClient {
                 val url = "https://itunes.apple.com/search?media=podcast&entity=podcast&limit=$limit&term=$encoded"
                 val req = Request.Builder()
                     .url(url)
-                    .addHeader("User-Agent", "EchoFlow/1.4 (Android)")
+                    .addHeader("User-Agent", "EchoFlow/2.0 (Android)")
                     .get()
                     .build()
                 searchClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) {
-                        return@withContext Result.failure(IllegalStateException("全球播客检索失败（HTTP ${resp.code}）"))
+                        return@withContext Result.failure(IllegalStateException("检索失败（HTTP ${resp.code}）"))
                     }
                     val body = resp.body?.string().orEmpty()
                     Result.success(ApplePodcastSearchParser.parseResults(body))
                 }
-            } catch (e: SocketTimeoutException) {
-                Result.failure(IllegalStateException("检索海外播客库超时，请检查网络或代理"))
+            } catch (_: SocketTimeoutException) {
+                Result.failure(IllegalStateException("海外检索超时"))
             } catch (e: Exception) {
-                Result.failure(IllegalStateException("检索网络不可用：${e.message ?: "请检查网络"}"))
+                Result.failure(IllegalStateException("网络不可用：${e.message ?: "请重试"}"))
             }
         }
 
@@ -271,7 +499,7 @@ object RssPodcastClient {
             try {
                 val req = Request.Builder()
                     .url(url)
-                    .addHeader("User-Agent", "EchoFlow/1.4 (Android)")
+                    .addHeader("User-Agent", "EchoFlow/2.0 (Android)")
                     .addHeader("Accept", "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8")
                     .get()
                     .build()
@@ -279,7 +507,7 @@ object RssPodcastClient {
                     if (!resp.isSuccessful) {
                         return@withContext Result.failure(IllegalStateException("订阅源返回 HTTP ${resp.code}"))
                     }
-                    val body = resp.body ?: return@withContext Result.failure(IllegalStateException("订阅源返回空内容"))
+                    val body = resp.body ?: return@withContext Result.failure(IllegalStateException("订阅源为空"))
                     val maxBytes = if (limit > 12) 600 * 1024 else 240 * 1024
                     val xmlPrefix = readBoundedRssPrefix(body.byteStream(), maxBytes = maxBytes, targetItems = limit)
                     val eps = RssXmlParser.parseEpisodes(xmlPrefix, feedName, limit)
@@ -288,58 +516,84 @@ object RssPodcastClient {
                 }
             } catch (_: SocketTimeoutException) {
                 Result.failure(IllegalStateException("TIMEOUT"))
-            } catch (e: java.io.InterruptedIOException) {
+            } catch (_: java.io.InterruptedIOException) {
                 Result.failure(IllegalStateException("TIMEOUT"))
             } catch (e: Exception) {
-                Result.failure(IllegalStateException("订阅拉取失败：${e.message ?: "请检查网络"}"))
+                Result.failure(IllegalStateException("拉取失败：${e.message ?: "请检查网络"}"))
             }
         }
 
-    suspend fun fetchEpisodes(feed: PodcastFeed, limit: Int = 10, forceRefresh: Boolean = false): Result<List<RssEpisode>> =
-        withContext(Dispatchers.IO) {
-            if (!forceRefresh) {
-                synchronized(episodeCache) { episodeCache[feed.rssUrl] }?.takeIf { it.size >= limit }?.let {
-                    return@withContext Result.success(it.take(limit))
-                }
+    suspend fun fetchEpisodes(
+        feed: PodcastFeed,
+        limit: Int = 10,
+        forceRefresh: Boolean = false,
+        proxyBase: String = ""
+    ): Result<List<RssEpisode>> = withContext(Dispatchers.IO) {
+        val cacheKey = "${feed.rssUrl}|$proxyBase"
+        if (!forceRefresh) {
+            synchronized(episodeCache) { episodeCache[cacheKey] }?.takeIf { it.size >= limit }?.let {
+                return@withContext Result.success(it.take(limit))
             }
+        }
 
-            val firstAttempt = fetchFromUrl(feed.rssUrl, feed.name, limit)
-            if (firstAttempt.isSuccess) {
-                firstAttempt.getOrNull()?.let { eps ->
-                    synchronized(episodeCache) { episodeCache[feed.rssUrl] = eps }
-                }
-                return@withContext firstAttempt
+        val targetUrl = if (!feed.domesticDirect && proxyBase.isNotBlank()) {
+            rewriteWithProxy(feed.rssUrl, proxyBase)
+        } else {
+            feed.rssUrl
+        }
+
+        val firstAttempt = fetchFromUrl(targetUrl, feed.name, limit)
+        if (firstAttempt.isSuccess) {
+            firstAttempt.getOrNull()?.let { eps ->
+                synchronized(episodeCache) { episodeCache[cacheKey] = eps }
             }
+            return@withContext firstAttempt
+        }
 
-            val errMsg = firstAttempt.exceptionOrNull()?.message.orEmpty()
+        val errMsg = firstAttempt.exceptionOrNull()?.message.orEmpty()
 
-            // Self-heal migrated or slow RSS URL via fast Apple Podcasts CDN lookup (even on timeout)
+        // Try self-healing migrated RSS URL via Apple Podcasts lookup for global feeds
+        if (!feed.domesticDirect && proxyBase.isBlank()) {
             val healedFeed = searchApplePodcasts(feed.name, limit = 1).getOrNull()?.firstOrNull()
             if (healedFeed != null && healedFeed.rssUrl != feed.rssUrl) {
                 val retry = fetchFromUrl(healedFeed.rssUrl, feed.name, limit)
                 if (retry.isSuccess) {
                     retry.getOrNull()?.let { eps ->
-                        synchronized(episodeCache) { episodeCache[feed.rssUrl] = eps }
+                        synchronized(episodeCache) { episodeCache[cacheKey] = eps }
                     }
                     return@withContext retry
                 }
             }
-
-            if (errMsg == "TIMEOUT") {
-                return@withContext Result.failure(
-                    IllegalStateException("连接海外源超时 · 可开代理后点右侧云朵缓存，或改用 AI 生成同题材")
-                )
-            }
-
-            firstAttempt
         }
 
-    suspend fun downloadAudio(url: String, destFile: File): Result<File> = withContext(Dispatchers.IO) {
+        if (errMsg == "TIMEOUT") {
+            return@withContext Result.failure(
+                IllegalStateException("连接超时 · 可切换直连源，或在设置填中转地址")
+            )
+        }
+
+        firstAttempt
+    }
+
+    suspend fun downloadAudio(
+        url: String,
+        destFile: File,
+        proxyBase: String = ""
+    ): Result<File> = withContext(Dispatchers.IO) {
         try {
             destFile.parentFile?.mkdirs()
+            val cleanUrl = RssXmlParser.unwrapTrackingRedirect(url)
+            val isDomesticAudio = cleanUrl.contains(".cri.cn", true) ||
+                cleanUrl.contains(".cgtn.com", true) ||
+                cleanUrl.contains(".meldingcloud.com", true)
+            val finalUrl = if (!isDomesticAudio && proxyBase.isNotBlank()) {
+                rewriteWithProxy(cleanUrl, proxyBase)
+            } else {
+                cleanUrl
+            }
             val req = Request.Builder()
-                .url(url)
-                .addHeader("User-Agent", "EchoFlow/1.2 Android")
+                .url(finalUrl)
+                .addHeader("User-Agent", "EchoFlow/2.0 Android")
                 .get()
                 .build()
             downloadClient.newCall(req).execute().use { resp ->

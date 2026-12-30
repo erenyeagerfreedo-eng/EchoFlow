@@ -66,10 +66,11 @@ object VisionResponseParser {
         val root = try {
             json.parseToJsonElement(cleaned).jsonObject
         } catch (_: Exception) {
+            val recovered = recoverTruncatedItems(cleaned, xyOrderBbox)
             return ParsedPhotoResult(
-                sceneSummaryEn = "Everyday moment",
-                sceneSummaryZh = "日常场景",
-                items = emptyList()
+                sceneSummaryEn = extractRegexString(cleaned, "scene_summary_en") ?: "Everyday moment",
+                sceneSummaryZh = extractRegexString(cleaned, "scene_summary_zh") ?: "日常场景",
+                items = recovered
             )
         }
 
@@ -79,75 +80,7 @@ object VisionResponseParser {
 
         val parsed = rawItems.mapIndexedNotNull { idx, elem ->
             val obj = elem as? JsonObject ?: return@mapIndexedNotNull null
-            val word = obj["word"]?.asStringOrBlank() ?: return@mapIndexedNotNull null
-            val ipa = obj["ipa"]?.asStringOrBlank() ?: ""
-            val zh = obj["zh"]?.asStringOrBlank() ?: ""
-            val exEn = obj["example_en"]?.asStringOrBlank() ?: "I see a $word right here."
-            val exZh = obj["example_zh"]?.asStringOrBlank() ?: "我在这儿看到了$zh。"
-            val fallbackY = 250 + (idx % 3) * 230
-            val fallbackX = 250 + (idx % 2) * 450
-
-            // 优先级 1：显式键名 "point": {"x": ..., "y": ...} 或顶层 "x"/"y"（彻底消除 X/Y 轴顺序歧义）
-            val pointObj = obj["point"] as? JsonObject
-            val explicitX = (pointObj?.get("x") ?: obj["x"])?.asNormalizedCoordOrNull()
-            val explicitY = (pointObj?.get("y") ?: obj["y"])?.asNormalizedCoordOrNull()
-
-            // 优先级 2：显式对象型 "bbox": {"xmin":..., "ymin":..., "xmax":..., "ymax":...}
-            val bboxObj = obj["bbox"] as? JsonObject
-            // 优先级 3：4 元数组型 "bbox"（Qwen-VL/OpenAI 默认 [xmin, ymin, xmax, ymax]，Gemini 默认 [ymin, xmin, ymax, xmax]）
-            val bboxArr = if (bboxObj == null) {
-                try { obj["bbox"]?.jsonArray } catch (_: Exception) { null }
-            } else null
-
-            val safeYmin: Int
-            val safeXmin: Int
-            val safeYmax: Int
-            val safeXmax: Int
-
-            if (explicitX != null && explicitY != null) {
-                safeXmin = (explicitX - 25).coerceIn(0, 1000)
-                safeXmax = (explicitX + 25).coerceIn(0, 1000)
-                safeYmin = (explicitY - 25).coerceIn(0, 1000)
-                safeYmax = (explicitY + 25).coerceIn(0, 1000)
-            } else if (bboxObj != null) {
-                val ox1 = (bboxObj["xmin"] ?: bboxObj["x1"] ?: bboxObj["left"])?.asNormalizedCoordOrNull() ?: (fallbackX - 60)
-                val ox2 = (bboxObj["xmax"] ?: bboxObj["x2"] ?: bboxObj["right"])?.asNormalizedCoordOrNull() ?: (fallbackX + 60)
-                val oy1 = (bboxObj["ymin"] ?: bboxObj["y1"] ?: bboxObj["top"])?.asNormalizedCoordOrNull() ?: (fallbackY - 60)
-                val oy2 = (bboxObj["ymax"] ?: bboxObj["y2"] ?: bboxObj["bottom"])?.asNormalizedCoordOrNull() ?: (fallbackY + 60)
-                safeXmin = minOf(ox1, ox2).coerceIn(0, 1000)
-                safeXmax = maxOf(ox1, ox2).coerceIn(0, 1000)
-                safeYmin = minOf(oy1, oy2).coerceIn(0, 1000)
-                safeYmax = maxOf(oy1, oy2).coerceIn(0, 1000)
-            } else if (xyOrderBbox) {
-                val x1 = bboxArr?.getOrNull(0)?.asClampedCoord(fallbackX - 60) ?: (fallbackX - 60).coerceIn(0, 1000)
-                val y1 = bboxArr?.getOrNull(1)?.asClampedCoord(fallbackY - 60) ?: (fallbackY - 60).coerceIn(0, 1000)
-                val x2 = bboxArr?.getOrNull(2)?.asClampedCoord(fallbackX + 60) ?: (fallbackX + 60).coerceIn(0, 1000)
-                val y2 = bboxArr?.getOrNull(3)?.asClampedCoord(fallbackY + 60) ?: (fallbackY + 60).coerceIn(0, 1000)
-                safeXmin = minOf(x1, x2)
-                safeXmax = maxOf(x1, x2)
-                safeYmin = minOf(y1, y2)
-                safeYmax = maxOf(y1, y2)
-            } else {
-                val ymin = bboxArr?.getOrNull(0)?.asClampedCoord(fallbackY - 60) ?: (fallbackY - 60).coerceIn(0, 1000)
-                val xmin = bboxArr?.getOrNull(1)?.asClampedCoord(fallbackX - 60) ?: (fallbackX - 60).coerceIn(0, 1000)
-                val ymax = bboxArr?.getOrNull(2)?.asClampedCoord(fallbackY + 60) ?: (fallbackY + 60).coerceIn(0, 1000)
-                val xmax = bboxArr?.getOrNull(3)?.asClampedCoord(fallbackX + 60) ?: (fallbackX + 60).coerceIn(0, 1000)
-                safeYmin = minOf(ymin, ymax)
-                safeYmax = maxOf(ymin, ymax)
-                safeXmin = minOf(xmin, xmax)
-                safeXmax = maxOf(xmin, xmax)
-            }
-            ParsedPhotoItem(
-                word = word,
-                ipa = ipa,
-                zhMeaning = zh,
-                exampleEn = exEn,
-                exampleZh = exZh,
-                bboxYmin = safeYmin,
-                bboxXmin = safeXmin,
-                bboxYmax = safeYmax,
-                bboxXmax = safeXmax
-            )
+            parseSingleItem(obj, idx, xyOrderBbox)
         }
 
         return ParsedPhotoResult(
@@ -155,6 +88,129 @@ object VisionResponseParser {
             sceneSummaryZh = summaryZh,
             items = parsed
         )
+    }
+
+    private fun parseSingleItem(obj: JsonObject, idx: Int, xyOrderBbox: Boolean): ParsedPhotoItem? {
+        val word = obj["word"]?.asStringOrBlank() ?: return null
+        val ipa = obj["ipa"]?.asStringOrBlank() ?: ""
+        val zh = obj["zh"]?.asStringOrBlank() ?: ""
+        val exEn = obj["example_en"]?.asStringOrBlank() ?: ""
+        val exZh = obj["example_zh"]?.asStringOrBlank() ?: ""
+        val fallbackY = 250 + (idx % 3) * 230
+        val fallbackX = 250 + (idx % 2) * 450
+
+        val pointObj = obj["point"] as? JsonObject
+        val explicitX = (pointObj?.get("x") ?: obj["x"])?.asNormalizedCoordOrNull()
+        val explicitY = (pointObj?.get("y") ?: obj["y"])?.asNormalizedCoordOrNull()
+        val bboxObj = obj["bbox"] as? JsonObject
+        val bboxArr = if (bboxObj == null) {
+            try { obj["bbox"]?.jsonArray } catch (_: Exception) { null }
+        } else null
+
+        val safeYmin: Int
+        val safeXmin: Int
+        val safeYmax: Int
+        val safeXmax: Int
+
+        if (explicitX != null && explicitY != null) {
+            safeXmin = (explicitX - 25).coerceIn(0, 1000)
+            safeXmax = (explicitX + 25).coerceIn(0, 1000)
+            safeYmin = (explicitY - 25).coerceIn(0, 1000)
+            safeYmax = (explicitY + 25).coerceIn(0, 1000)
+        } else if (bboxObj != null) {
+            val ox1 = (bboxObj["xmin"] ?: bboxObj["x1"] ?: bboxObj["left"])?.asNormalizedCoordOrNull() ?: (fallbackX - 60)
+            val ox2 = (bboxObj["xmax"] ?: bboxObj["x2"] ?: bboxObj["right"])?.asNormalizedCoordOrNull() ?: (fallbackX + 60)
+            val oy1 = (bboxObj["ymin"] ?: bboxObj["y1"] ?: bboxObj["top"])?.asNormalizedCoordOrNull() ?: (fallbackY - 60)
+            val oy2 = (bboxObj["ymax"] ?: bboxObj["y2"] ?: bboxObj["bottom"])?.asNormalizedCoordOrNull() ?: (fallbackY + 60)
+            safeXmin = minOf(ox1, ox2).coerceIn(0, 1000)
+            safeXmax = maxOf(ox1, ox2).coerceIn(0, 1000)
+            safeYmin = minOf(oy1, oy2).coerceIn(0, 1000)
+            safeYmax = maxOf(oy1, oy2).coerceIn(0, 1000)
+        } else if (xyOrderBbox) {
+            val x1 = bboxArr?.getOrNull(0)?.asClampedCoord(fallbackX - 60) ?: (fallbackX - 60).coerceIn(0, 1000)
+            val y1 = bboxArr?.getOrNull(1)?.asClampedCoord(fallbackY - 60) ?: (fallbackY - 60).coerceIn(0, 1000)
+            val x2 = bboxArr?.getOrNull(2)?.asClampedCoord(fallbackX + 60) ?: (fallbackX + 60).coerceIn(0, 1000)
+            val y2 = bboxArr?.getOrNull(3)?.asClampedCoord(fallbackY + 60) ?: (fallbackY + 60).coerceIn(0, 1000)
+            safeXmin = minOf(x1, x2)
+            safeXmax = maxOf(x1, x2)
+            safeYmin = minOf(y1, y2)
+            safeYmax = maxOf(y1, y2)
+        } else {
+            val ymin = bboxArr?.getOrNull(0)?.asClampedCoord(fallbackY - 60) ?: (fallbackY - 60).coerceIn(0, 1000)
+            val xmin = bboxArr?.getOrNull(1)?.asClampedCoord(fallbackX - 60) ?: (fallbackX - 60).coerceIn(0, 1000)
+            val ymax = bboxArr?.getOrNull(2)?.asClampedCoord(fallbackY + 60) ?: (fallbackY + 60).coerceIn(0, 1000)
+            val xmax = bboxArr?.getOrNull(3)?.asClampedCoord(fallbackX + 60) ?: (fallbackX + 60).coerceIn(0, 1000)
+            safeYmin = minOf(ymin, ymax)
+            safeYmax = maxOf(ymin, ymax)
+            safeXmin = minOf(xmin, xmax)
+            safeXmax = maxOf(xmin, xmax)
+        }
+        return ParsedPhotoItem(
+            word = word,
+            ipa = ipa,
+            zhMeaning = zh,
+            exampleEn = exEn,
+            exampleZh = exZh,
+            bboxYmin = safeYmin,
+            bboxXmin = safeXmin,
+            bboxYmax = safeYmax,
+            bboxXmax = safeXmax
+        )
+    }
+
+    /**
+     * 当大模型输出 JSON 被意外截断（缺少末尾 ]}）时，逐块抢救已闭合的物品对象。
+     */
+    private fun recoverTruncatedItems(raw: String, xyOrderBbox: Boolean): List<ParsedPhotoItem> {
+        val itemsIdx = raw.indexOf("\"items\"")
+        val slice = if (itemsIdx >= 0) raw.substring(itemsIdx) else raw
+        val results = mutableListOf<ParsedPhotoItem>()
+        var i = 0
+        var idx = 0
+        while (i < slice.length) {
+            if (slice[i] == '{') {
+                var depth = 0
+                var j = i
+                var inStr = false
+                var escaped = false
+                while (j < slice.length) {
+                    val ch = slice[j]
+                    if (inStr) {
+                        if (escaped) escaped = false
+                        else if (ch == '\\') escaped = true
+                        else if (ch == '"') inStr = false
+                    } else {
+                        if (ch == '"') inStr = true
+                        else if (ch == '{') depth++
+                        else if (ch == '}') {
+                            depth--
+                            if (depth == 0) {
+                                val candidate = slice.substring(i, j + 1)
+                                if (candidate.contains("\"word\"")) {
+                                    val parsed = try {
+                                        parseSingleItem(json.parseToJsonElement(candidate).jsonObject, idx, xyOrderBbox)
+                                    } catch (_: Exception) { null }
+                                    if (parsed != null) {
+                                        results.add(parsed)
+                                        idx++
+                                    }
+                                }
+                                i = j
+                                break
+                            }
+                        }
+                    }
+                    j++
+                }
+            }
+            i++
+        }
+        return results
+    }
+
+    private fun extractRegexString(raw: String, key: String): String? {
+        val m = Regex("\"$key\"\\s*:\\s*\"([^\"]+)\"").find(raw)
+        return m?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
     }
 
     fun parseSpeakingReviewJson(raw: String): List<SpeakingReviewCard> {

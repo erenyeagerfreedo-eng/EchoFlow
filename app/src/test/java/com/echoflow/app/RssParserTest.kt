@@ -39,6 +39,18 @@ class RssParserTest {
     }
 
     @Test
+    fun unwrapsTrackingRedirectsForDirectAudio() {
+        assertEquals(
+            "https://radio-res.cgtn.com/ueditor/audio/test.mp3",
+            RssXmlParser.unwrapTrackingRedirect("https://dts.podtrac.com/redirect.mp3/radio-res.cgtn.com/ueditor/audio/test.mp3")
+        )
+        assertEquals(
+            "https://mod.cri.cn/eng/ez/soundstage.mp3",
+            RssXmlParser.unwrapTrackingRedirect("http://www.podtrac.com/pts/redirect.mp3/mod.cri.cn/eng/ez/soundstage.mp3")
+        )
+    }
+
+    @Test
     fun parsesApplePodcastSearchJson() {
         val sample = """
             {

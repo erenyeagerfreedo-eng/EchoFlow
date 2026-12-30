@@ -8,7 +8,7 @@
 
 ## 直接下载安装（推荐）
 
-无需自己编译，前往 [GitHub Releases](https://github.com/erenyeagerfreedo-eng/EchoFlow/releases) 下载最新 **`EchoFlow-v1.8.1.apk`**（约 313 MB）：
+无需自己编译，前往 [GitHub Releases](https://github.com/erenyeagerfreedo-eng/EchoFlow/releases) 下载最新 **`EchoFlow-v2.0.apk`**（约 314 MB）：
 
 - **开箱即用**：安装包已完整内置离线英文语音识别（`Zipformer-EN 20M int8`）与中英双语 53 音色神经语音包（`kokoro-int8-multi-lang-v1_0`）。
 - **零成本离线功能**：母语播客随身听、耳机三明治精听、系统音/外界音实时双语字幕、中英离线发音全部**不需要任何 API Key** 即可免费使用。
@@ -73,7 +73,8 @@ Windows 中文路径环境下可直接使用仓库根目录的 `build-apk.ps1`�
 
 完整演进记录见 [CHANGELOG.md](./CHANGELOG.md)：
 
-- **v1.8.1**（当前稳定版）：双首页风格自由切换、GPU 圆形扩散亮暗切换、晨雾清透光晕新图标、拍照识物 `(x, y)` 精准指向与 `VerifyError` 闪退根治。
+- **v2.0.0**（当前稳定版）：全局月相/晨曦悬浮播放器与对称光波条、折叠自由倍速、中英伴听/纯英精听双模式、三明治救场彻底修复、国内直连优先自动探活播客库、3 档听力难度与快拍识物 2–3s 提速防截断。
+- **v1.8.1**：双首页风格自由切换、GPU 圆形扩散亮暗切换、晨雾清透光晕新图标、拍照识物 `(x, y)` 精准指向与 `VerifyError` 闪退根治。
 - **v1.5.0**：离线中英双语 53 音色 Kokoro 神经语音包、真实杂志风 3D 封面架、耳机三明治中文朗读与 300 MB 缓存自动限额。
 - **v1.0.0**：核心学习闭环初版（离线英文 ASR、RSS 随身听、拍照识物、口语老友、实时双语字幕与桌面小组件）。
 

@@ -10,6 +10,7 @@ import com.echoflow.app.data.local.EchoDao
 import com.echoflow.app.data.remote.AiApiClient
 import com.echoflow.app.data.remote.VisionResponseParser
 import com.echoflow.app.data.settings.AppSettings
+import com.echoflow.app.data.settings.ListeningLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -45,9 +46,10 @@ object AiPodcastGenerator {
         val wordList = (dueVocab + recentVocab).map { it.word.take(28) }.filter { it.isNotBlank() }.distinct().take(6)
         val avoidTitles = runCatching { dao.getRecentAiPodcastTitles(8) }.getOrDefault(emptyList())
 
+        val level = ListeningLevel.fromId(settings.listeningLevel)
         val lines = if (settings.hasTextKey()) {
             onProgress("正在创作双人对话脚本...")
-            val raw = apiClient.generatePodcastScript(settings, settings.podcastTopic, wordList, avoidTitles).getOrNull()
+            val raw = apiClient.generatePodcastScript(settings, settings.podcastTopic, wordList, avoidTitles, level).getOrNull()
             parseScript(raw.orEmpty()).ifEmpty { fallbackOfflineScript(wordList, settings.podcastTopic) }
         } else {
             fallbackOfflineScript(wordList, settings.podcastTopic)
@@ -63,10 +65,11 @@ object AiPodcastGenerator {
         var sampleRate = 24000
         var cursorSamples = 0L
 
+        val synthRate = if (settings.ttsSpeed in 0.6f..1.4f) settings.ttsSpeed else level.defaultSpeed
         lines.forEachIndexed { idx, line ->
-            onProgress("正在合成第 ${idx + 1}/${lines.size} 句（${if (line.speaker == "A") hostA.displayName else hostB.displayName}）...")
+            onProgress("正在合成第 ${idx + 1}/${lines.size} 句...")
             val sid = if (line.speaker == "A") hostA.sid else hostB.sid
-            val synth = tts.synthesizeToPcm(line.en, speakerId = sid, rate = settings.ttsSpeed)
+            val synth = tts.synthesizeToPcm(line.en, speakerId = sid, rate = synthRate)
                 ?: return@withContext Result.failure(IllegalStateException("Kokoro 离线音色尚未就绪，请重试"))
             val (pcm, sr) = synth
             sampleRate = sr
@@ -100,8 +103,8 @@ object AiPodcastGenerator {
         val durationMs = (cursorSamples * 1000L) / sampleRate
         val dateTag = SimpleDateFormat("MM/dd HH:mm", Locale.getDefault()).format(Date())
         val entry = AudioEntryEntity(
-            title = "Echo FM · ${settings.podcastTopic}",
-            subtitle = "${hostA.displayName} & ${hostB.displayName} · $dateTag",
+            title = settings.podcastTopic.ifBlank { "Echo FM" },
+            subtitle = "${level.label} · ${hostA.displayName} & ${hostB.displayName} · $dateTag",
             sourceType = "AI_PODCAST",
             audioPathOrUrl = outFile.absolutePath,
             coverColorInt = 0xFF1F2937.toInt(),

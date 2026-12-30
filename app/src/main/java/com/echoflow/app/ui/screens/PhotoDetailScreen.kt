@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
@@ -70,6 +71,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.echoflow.app.EchoApplication
 import com.echoflow.app.data.audio.TtsSpeaker
 import com.echoflow.app.data.local.EchoDao
 import com.echoflow.app.data.local.PhotoSnapEntity
@@ -103,6 +105,7 @@ fun PhotoInteractiveOverlay(
     sceneSummaryEn: String = ""
 ) {
     val colors = EchoTheme.colors
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -110,12 +113,27 @@ fun PhotoInteractiveOverlay(
     var selectedCardId by remember(imageFile.absolutePath) { mutableStateOf<Long?>(null) }
     var selectedFallbackIdx by remember(imageFile.absolutePath) { mutableStateOf<Int?>(null) }
     var rackFocusEnabled by remember { mutableStateOf(false) }
+    var fetchedExamples by remember(imageFile.absolutePath) { mutableStateOf<Map<String, Pair<String, String>>>(emptyMap()) }
 
     val selectedCard = remember(cards, selectedCardId, selectedFallbackIdx) {
         when {
             selectedCardId != null -> cards.firstOrNull { it.id == selectedCardId }
             selectedFallbackIdx != null -> cards.getOrNull(selectedFallbackIdx!!)
             else -> null
+        }
+    }
+
+    // 首屏极速识别不等待例句；用户真正点中某条词泡时按需 0.5 秒补全自然口语例句
+    LaunchedEffect(selectedCard?.id, selectedCard?.word) {
+        val card = selectedCard ?: return@LaunchedEffect
+        if (card.exampleEn.isNotBlank() || fetchedExamples.containsKey(card.word) || !settings.hasTextKey()) return@LaunchedEffect
+        val apiClient = (context.applicationContext as? EchoApplication)?.apiClient ?: return@LaunchedEffect
+        val res = apiClient.fetchWordExample(settings, card.word, card.zhMeaning)
+        res.onSuccess { pair ->
+            fetchedExamples = fetchedExamples + (card.word to pair)
+            if (card.id > 0L) {
+                dao.updateVocabCard(card.copy(exampleEn = pair.first, exampleZh = pair.second))
+            }
         }
     }
 
@@ -591,7 +609,9 @@ fun PhotoInteractiveOverlay(
                         )
                     }
 
-                    if (card.exampleEn.isNotBlank()) {
+                    val shownExEn = card.exampleEn.ifBlank { fetchedExamples[card.word]?.first.orEmpty() }
+                    val shownExZh = card.exampleZh.ifBlank { fetchedExamples[card.word]?.second.orEmpty() }
+                    if (shownExEn.isNotBlank()) {
                         Spacer(modifier = Modifier.height(12.dp))
                         Box(
                             modifier = Modifier
@@ -601,15 +621,15 @@ fun PhotoInteractiveOverlay(
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = card.exampleEn,
+                            text = shownExEn,
                             color = Color.White.copy(alpha = 0.92f),
                             fontSize = 14.sp,
                             lineHeight = 20.sp
                         )
-                        if (card.exampleZh.isNotBlank()) {
+                        if (shownExZh.isNotBlank()) {
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
-                                text = card.exampleZh,
+                                text = shownExZh,
                                 color = Color.White.copy(alpha = 0.68f),
                                 fontSize = 12.5.sp
                             )
@@ -625,9 +645,9 @@ fun PhotoInteractiveOverlay(
                                 .background(Color.White.copy(alpha = 0.12f))
                                 .border(0.6.dp, Color.White.copy(alpha = 0.18f), CircleShape)
                                 .clickable {
-                                    if (card.exampleEn.isNotBlank()) {
+                                    if (shownExEn.isNotBlank()) {
                                         tts.speak(
-                                            text = card.exampleEn,
+                                            text = shownExEn,
                                             rateOverride = settings.ttsSpeed,
                                             playingId = "photo_ex_${card.id}",
                                             speakerIdOverride = settings.voiceId
