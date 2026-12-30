@@ -69,6 +69,16 @@ Windows 中文路径环境下可直接使用仓库根目录的 `build-apk.ps1`�
 
 ---
 
+## 版本演进
+
+完整演进记录见 [CHANGELOG.md](./CHANGELOG.md)：
+
+- **v1.8.1**（当前稳定版）：双首页风格自由切换、GPU 圆形扩散亮暗切换、晨雾清透光晕新图标、拍照识物 `(x, y)` 精准指向与 `VerifyError` 闪退根治。
+- **v1.5.0**：离线中英双语 53 音色 Kokoro 神经语音包、真实杂志风 3D 封面架、耳机三明治中文朗读与 300 MB 缓存自动限额。
+- **v1.0.0**：核心学习闭环初版（离线英文 ASR、RSS 随身听、拍照识物、口语老友、实时双语字幕与桌面小组件）。
+
+---
+
 ## 技术栈
 
 - **UI**: Kotlin · Jetpack Compose · Material 3 · Edge-to-Edge · GPU `rememberGraphicsLayer` Circular Reveal
