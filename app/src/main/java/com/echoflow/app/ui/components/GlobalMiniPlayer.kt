@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay5
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,8 +57,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,8 +108,13 @@ fun GlobalMiniPlayerOverlay(
                 title = playback.title.ifBlank { "Echo FM" },
                 bilingualMode = playback.bilingualMode,
                 isPlaying = playback.isPlaying,
+                isLoading = playback.isLoading,
                 progress = progress,
-                statusText = playback.sandwichStatus ?: playback.companionStatus,
+                statusText = when {
+                    playback.isLoading -> "缓冲中…"
+                    !playback.errorMessage.isNullOrBlank() -> playback.errorMessage
+                    else -> playback.sandwichStatus ?: playback.companionStatus
+                },
                 onExpand = { onExpandedChange(true) },
                 onToggleMode = { EchoPlaybackService.setBilingualMode(context, !playback.bilingualMode) },
                 onTogglePlay = { EchoPlaybackService.togglePlayPause(context) }
@@ -160,12 +168,15 @@ private fun MiniPlayerCollapsedBar(
     title: String,
     bilingualMode: Boolean,
     isPlaying: Boolean,
+    isLoading: Boolean,
     progress: Float,
     statusText: String?,
     onExpand: () -> Unit,
     onToggleMode: () -> Unit,
     onTogglePlay: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
+    val playInteraction = remember { MutableInteractionSource() }
     val bg = if (isDark) Color(0xE614162A) else Color(0xEBFFFFFF)
     val rim = if (isDark) Color(0x2EFFFFFF) else Color(0xEBFFFFFF)
     val ink = if (isDark) Color(0xFFF4F5FB) else Color(0xFF121826)
@@ -240,17 +251,32 @@ private fun MiniPlayerCollapsedBar(
             Box(
                 modifier = Modifier
                     .size(34.dp)
+                    .pressScale(playInteraction, 0.88f)
                     .clip(CircleShape)
                     .background(playBg)
-                    .clickable(onClick = onTogglePlay),
+                    .clickable(
+                        interactionSource = playInteraction,
+                        indication = null
+                    ) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onTogglePlay()
+                    },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (isPlaying) "暂停" else "播放",
-                    tint = playInk,
-                    modifier = Modifier.size(18.dp)
-                )
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        color = playInk,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "暂停" else "播放",
+                        tint = playInk,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
         // 底部极细进度光丝
@@ -305,7 +331,13 @@ private fun MiniPlayerExpandedCard(
         Brush.linearGradient(listOf(Color(0xFF1E2538), Color(0xFF0D111C)))
     }
     val playInk = if (isDark) Color(0xFF16142A) else Color.White
-    val liveStatus = playback.sandwichStatus ?: playback.companionStatus
+    val liveStatus = when {
+        playback.isLoading -> "缓冲中…"
+        !playback.errorMessage.isNullOrBlank() -> playback.errorMessage
+        else -> playback.sandwichStatus ?: playback.companionStatus
+    }
+    val haptic = LocalHapticFeedback.current
+    val expandedPlayInteraction = remember { MutableInteractionSource() }
 
     Column(
         modifier = Modifier
@@ -432,17 +464,32 @@ private fun MiniPlayerExpandedCard(
             Box(
                 modifier = Modifier
                     .size(56.dp)
+                    .pressScale(expandedPlayInteraction, 0.90f)
                     .clip(CircleShape)
                     .background(playBrush)
-                    .clickable(onClick = onTogglePlay),
+                    .clickable(
+                        interactionSource = expandedPlayInteraction,
+                        indication = null
+                    ) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onTogglePlay()
+                    },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (playback.isPlaying) "暂停" else "播放",
-                    tint = playInk,
-                    modifier = Modifier.size(26.dp)
-                )
+                if (playback.isLoading) {
+                    CircularProgressIndicator(
+                        color = playInk,
+                        strokeWidth = 2.4.dp,
+                        modifier = Modifier.size(22.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (playback.isPlaying) "暂停" else "播放",
+                        tint = playInk,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
             }
             Spacer(modifier = Modifier.width(22.dp))
             Row(

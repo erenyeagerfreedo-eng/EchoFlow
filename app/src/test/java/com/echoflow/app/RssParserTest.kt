@@ -84,6 +84,7 @@ class RssParserTest {
         PodcastCategory.entries.forEach { cat ->
             val list = RssPodcastClient.feedsForCategory(cat)
             assertTrue("Category ${cat.name} should have at least 2 feeds", list.size >= 2)
+            assertTrue("Category ${cat.name} should have at least 2 domesticDirect feeds", list.count { it.domesticDirect } >= 2)
             assertTrue("All feeds must use HTTPS", list.all { it.rssUrl.startsWith("https://") })
         }
     }

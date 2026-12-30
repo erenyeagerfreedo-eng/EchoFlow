@@ -47,6 +47,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.echoflow.app.data.audio.ChineseVoiceSpeaker
+import com.echoflow.app.data.audio.EdgeChineseVoice
+import com.echoflow.app.data.audio.EdgeTtsClient
 import com.echoflow.app.data.audio.KokoroChineseVoice
 import com.echoflow.app.data.audio.KokoroVoice
 import com.echoflow.app.data.audio.TtsSpeaker
@@ -57,6 +60,7 @@ import com.echoflow.app.data.remote.AiApiClient
 import com.echoflow.app.data.remote.ApiCostEstimator
 import com.echoflow.app.data.settings.ApiPreset
 import com.echoflow.app.data.settings.AppSettings
+import com.echoflow.app.data.settings.ChineseTtsEngine
 import com.echoflow.app.data.settings.HomeStyle
 import com.echoflow.app.data.settings.ListeningLevel
 import com.echoflow.app.data.settings.SettingsRepository
@@ -243,52 +247,12 @@ fun SettingsScreen(
                     InsetDivider()
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    Text(
-                        text = "中文翻译音色（三明治播报）",
-                        color = colors.muted,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(horizontal = 16.dp)
+                    ChineseVoicePickerSection(
+                        settings = settings,
+                        settingsRepo = settingsRepo,
+                        tts = tts,
+                        onShowToast = onShowToast
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    EdgeFadingLazyRow(contentPadding = PaddingValues(horizontal = 16.dp)) {
-                        items(KokoroChineseVoice.entries) { cv ->
-                            val selected = settings.chineseVoiceId == cv.sid
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (selected) colors.ink else colors.surfaceSubtle)
-                                    .clickable {
-                                        scope.launch {
-                                            settingsRepo.setChineseVoiceId(cv.sid)
-                                            tts.speakChineseBlocking(cv.sampleLine, cv.sid)
-                                        }
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Column {
-                                    Text(
-                                        text = cv.displayName,
-                                        color = if (selected) colors.canvas else colors.ink,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "${cv.gender} · ${cv.style}",
-                                        color = if (selected) colors.canvas.copy(alpha = 0.72f) else colors.muted,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                                    contentDescription = "试听中文",
-                                    tint = if (selected) colors.canvas.copy(alpha = 0.9f) else colors.muted,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
 
                     Spacer(modifier = Modifier.height(14.dp))
                     InsetDivider()
@@ -638,6 +602,208 @@ fun SettingsScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text("清理", color = colors.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChineseVoicePickerSection(
+    settings: AppSettings,
+    settingsRepo: SettingsRepository,
+    tts: TtsSpeaker,
+    onShowToast: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val colors = EchoTheme.colors
+    val scope = rememberCoroutineScope()
+    val speaker = remember { ChineseVoiceSpeaker(context, settings.externalTtsPackage) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { speaker.shutdown() }
+    }
+    val engines = remember { speaker.listInstalledEngines() }
+    val multiTtsPkg = remember(engines) {
+        engines.firstOrNull { (pkg, label) ->
+            pkg.contains("multitts", true) || label.contains("multitts", true)
+        }?.first.orEmpty()
+    }
+    val activeEngine = ChineseTtsEngine.fromId(settings.chineseTtsEngine)
+    val engineOptions = ChineseTtsEngine.entries
+    val selectedIdx = engineOptions.indexOf(activeEngine).coerceAtLeast(0)
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = "中文语音",
+            color = colors.muted,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
+        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+            AppleSegmentedControl(
+                options = engineOptions.map { it.label },
+                selectedIndex = selectedIdx,
+                onSelect = { idx ->
+                    scope.launch { settingsRepo.setChineseTtsEngine(engineOptions[idx]) }
+                }
+            )
+        }
+
+        when (activeEngine) {
+            ChineseTtsEngine.EDGE -> {
+                EdgeFadingLazyRow(contentPadding = PaddingValues(horizontal = 16.dp)) {
+                    items(EdgeChineseVoice.entries) { ev ->
+                        val selected = settings.edgeChineseVoice == ev.voiceName
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (selected) colors.ink else colors.surfaceSubtle)
+                                .clickable {
+                                    scope.launch {
+                                        settingsRepo.setEdgeChineseVoice(ev.voiceName)
+                                        val ok = EdgeTtsClient.speakBlocking(context, ev.sampleLine, ev.voiceName)
+                                        if (!ok) onShowToast("当前网络暂无法连接 Edge 试听")
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column {
+                                Text(
+                                    text = ev.displayName,
+                                    color = if (selected) colors.canvas else colors.ink,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = ev.style,
+                                    color = if (selected) colors.canvas.copy(alpha = 0.72f) else colors.muted,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = "试听",
+                                tint = if (selected) colors.canvas.copy(alpha = 0.9f) else colors.muted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            ChineseTtsEngine.EXTERNAL -> {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (engines.isNotEmpty()) {
+                        EdgeFadingLazyRow(contentPadding = PaddingValues(0.dp)) {
+                            items(engines) { (pkg, label) ->
+                                val curPkg = settings.externalTtsPackage.ifBlank { multiTtsPkg }
+                                val selected = curPkg == pkg
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (selected) colors.ink else colors.surfaceSubtle)
+                                        .clickable {
+                                            scope.launch { settingsRepo.setExternalTtsPackage(pkg) }
+                                            speaker.reload(pkg)
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (selected) colors.canvas else colors.ink,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val targetPkg = settings.externalTtsPackage.ifBlank { multiTtsPkg }
+                        Box(
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .height(40.dp)
+                                .clip(CircleShape)
+                                .background(colors.surfaceSubtle)
+                                .clickable {
+                                    val launchPkg = targetPkg.ifBlank { "org.nobody.multitts" }
+                                    val launch = context.packageManager.getLaunchIntentForPackage(launchPkg)
+                                    if (launch != null) {
+                                        context.startActivity(launch)
+                                    } else {
+                                        onShowToast("未检测到 MultiTTS，请先安装")
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("打开 MultiTTS 换音色", color = colors.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(0.7f)
+                                .height(40.dp)
+                                .clip(CircleShape)
+                                .background(colors.ink)
+                                .clickable {
+                                    scope.launch {
+                                        if (targetPkg.isNotBlank()) speaker.reload(targetPkg)
+                                        val ok = speaker.speakBlocking("放松听，刚才那句话的意思很日常。")
+                                        if (!ok) onShowToast("未唤醒外部引擎，请检查后台权限")
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("试听", color = colors.canvas, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+
+            ChineseTtsEngine.BUILTIN -> {
+                EdgeFadingLazyRow(contentPadding = PaddingValues(horizontal = 16.dp)) {
+                    items(KokoroChineseVoice.entries) { cv ->
+                        val selected = settings.chineseVoiceId == cv.sid
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (selected) colors.ink else colors.surfaceSubtle)
+                                .clickable {
+                                    scope.launch {
+                                        settingsRepo.setChineseVoiceId(cv.sid)
+                                        tts.speakChineseBlocking(cv.sampleLine, cv.sid)
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column {
+                                Text(
+                                    text = cv.displayName,
+                                    color = if (selected) colors.canvas else colors.ink,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "${cv.gender} · ${cv.style}",
+                                    color = if (selected) colors.canvas.copy(alpha = 0.72f) else colors.muted,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = "试听中文",
+                                tint = if (selected) colors.canvas.copy(alpha = 0.9f) else colors.muted,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
                 }

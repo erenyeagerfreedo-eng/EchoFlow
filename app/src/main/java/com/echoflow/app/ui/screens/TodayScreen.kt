@@ -95,6 +95,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.echoflow.app.data.audio.ChineseVoiceSpeaker
 import com.echoflow.app.data.audio.HonestPlaybackTracker
 import com.echoflow.app.data.audio.KokoroVoice
 import com.echoflow.app.data.audio.TtsSpeaker
@@ -166,6 +167,10 @@ fun TodayScreen(
     val isPreparing by tts.isPreparing.collectAsState()
     val playingId by tts.currentPlayingId.collectAsState()
     val playback by EchoPlaybackBus.state.collectAsState()
+    val chineseSpeaker = remember { ChineseVoiceSpeaker(context, settings.externalTtsPackage) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { chineseSpeaker.shutdown() }
+    }
     val hasResumeTrack = playback.audioSource.isNotBlank()
     val isHeroPlaying = if (hasResumeTrack) playback.isPlaying else (isSpeaking && playingId == "today_hero")
 
@@ -245,24 +250,40 @@ fun TodayScreen(
             tts.stop()
             return
         }
-        val lines = parseTranscriptEnglishLines(entry.transcriptJson)
-        if (lines.isEmpty()) {
+        val pairs = parseTranscriptPairs(entry.transcriptJson)
+        if (pairs.isEmpty()) {
             onShowToast("当前节目还没有可播放文稿")
             return
         }
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        tts.speakQueue(
-            lines = lines,
-            rateOverride = settings.ttsSpeed,
-            playingId = "today_hero",
-            speakerIdOverride = settings.voiceId,
-            onRealSecondPlayed = { deltaSec ->
-                scope.launch {
-                    val prev = dao.getActivityForDate(todayKey) ?: DailyActivityEntity(todayKey)
-                    dao.upsertActivity(prev.copy(listenSeconds = prev.listenSeconds + deltaSec))
+        if (settings.bilingualCompanion && pairs.any { it.second.isNotBlank() }) {
+            tts.speakBilingualQueue(
+                pairs = pairs,
+                rateOverride = settings.ttsSpeed,
+                playingId = "today_hero",
+                speakerIdOverride = settings.voiceId,
+                onSpeakChinese = { zh -> chineseSpeaker.speakChineseUnified(zh, settings, tts) },
+                onRealSecondPlayed = { deltaSec ->
+                    scope.launch {
+                        val prev = dao.getActivityForDate(todayKey) ?: DailyActivityEntity(todayKey)
+                        dao.upsertActivity(prev.copy(listenSeconds = prev.listenSeconds + deltaSec))
+                    }
                 }
-            }
-        )
+            )
+        } else {
+            tts.speakQueue(
+                lines = pairs.map { it.first },
+                rateOverride = settings.ttsSpeed,
+                playingId = "today_hero",
+                speakerIdOverride = settings.voiceId,
+                onRealSecondPlayed = { deltaSec ->
+                    scope.launch {
+                        val prev = dao.getActivityForDate(todayKey) ?: DailyActivityEntity(todayKey)
+                        dao.upsertActivity(prev.copy(listenSeconds = prev.listenSeconds + deltaSec))
+                    }
+                }
+            )
+        }
     }
 
     fun generateDualHostPodcast() {
@@ -2065,10 +2086,15 @@ private fun CompactStat(label: String, value: String) {
     }
 }
 
-private fun parseTranscriptEnglishLines(jsonStr: String): List<String> {
+private fun parseTranscriptPairs(jsonStr: String): List<Pair<String, String>> {
     return try {
         val arr = Json.parseToJsonElement(jsonStr).jsonArray
-        arr.mapNotNull { it.jsonObject["en"]?.jsonPrimitive?.content }
+        arr.mapNotNull { el ->
+            val obj = el.jsonObject
+            val en = obj["en"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val zh = obj["zh"]?.jsonPrimitive?.content ?: ""
+            en to zh
+        }
     } catch (_: Exception) {
         emptyList()
     }

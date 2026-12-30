@@ -98,6 +98,16 @@ enum class ListeningLevel(val id: String, val label: String, val defaultSpeed: F
     }
 }
 
+enum class ChineseTtsEngine(val id: String, val label: String) {
+    EDGE("EDGE", "Edge 免费"),
+    EXTERNAL("EXTERNAL", "外部引擎"),
+    BUILTIN("BUILTIN", "内置离线");
+
+    companion object {
+        fun fromId(id: String): ChineseTtsEngine = entries.firstOrNull { it.id == id } ?: EDGE
+    }
+}
+
 enum class HomeStyle(val id: String, val label: String) {
     AURORA("AURORA", "光晕融合"),
     EDITORIAL("EDITORIAL", "杂志纸感");
@@ -124,6 +134,9 @@ data class AppSettings(
     val listeningLevel: String = ListeningLevel.BEGINNER.id, // BEGINNER, INTERMEDIATE, NATIVE
     val bilingualCompanion: Boolean = true,
     val podcastProxyUrl: String = "",
+    val chineseTtsEngine: String = ChineseTtsEngine.EDGE.id, // EDGE, EXTERNAL, BUILTIN
+    val externalTtsPackage: String = "",
+    val edgeChineseVoice: String = "zh-CN-XiaoxiaoNeural",
     val buddyPersona: String = BuddyPersona.CAFE_FRIEND.id,
     val captionTranslateMode: String = "OFFLINE_FIRST", // OFFLINE_FIRST, CLOUD_AI
     val voiceId: Int = 2, // KokoroVoice.BELLA in multi-lang v1.0
@@ -162,6 +175,9 @@ class SettingsRepository(private val context: Context) {
         val LISTENING_LEVEL = stringPreferencesKey("listening_level")
         val BILINGUAL_COMPANION = booleanPreferencesKey("bilingual_companion")
         val PODCAST_PROXY_URL = stringPreferencesKey("podcast_proxy_url")
+        val CHINESE_TTS_ENGINE = stringPreferencesKey("chinese_tts_engine")
+        val EXTERNAL_TTS_PACKAGE = stringPreferencesKey("external_tts_package")
+        val EDGE_CHINESE_VOICE = stringPreferencesKey("edge_chinese_voice")
         val BUDDY_PERSONA = stringPreferencesKey("buddy_persona")
         val CAPTION_TRANSLATE_MODE = stringPreferencesKey("caption_translate_mode")
         val VOICE_ID = intPreferencesKey("voice_id")
@@ -191,6 +207,9 @@ class SettingsRepository(private val context: Context) {
             listeningLevel = prefs[Keys.LISTENING_LEVEL] ?: ListeningLevel.BEGINNER.id,
             bilingualCompanion = prefs[Keys.BILINGUAL_COMPANION] ?: true,
             podcastProxyUrl = prefs[Keys.PODCAST_PROXY_URL] ?: "",
+            chineseTtsEngine = prefs[Keys.CHINESE_TTS_ENGINE] ?: ChineseTtsEngine.EDGE.id,
+            externalTtsPackage = prefs[Keys.EXTERNAL_TTS_PACKAGE] ?: "",
+            edgeChineseVoice = prefs[Keys.EDGE_CHINESE_VOICE] ?: "zh-CN-XiaoxiaoNeural",
             buddyPersona = prefs[Keys.BUDDY_PERSONA] ?: BuddyPersona.CAFE_FRIEND.id,
             captionTranslateMode = prefs[Keys.CAPTION_TRANSLATE_MODE] ?: "OFFLINE_FIRST",
             voiceId = prefs[Keys.VOICE_ID] ?: 2,
@@ -283,6 +302,21 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setPodcastProxyUrl(url: String) {
         context.dataStore.edit { it[Keys.PODCAST_PROXY_URL] = url.trim().trimEnd('/') }
+    }
+
+    suspend fun setChineseTtsEngine(engine: ChineseTtsEngine) {
+        context.dataStore.edit { it[Keys.CHINESE_TTS_ENGINE] = engine.id }
+    }
+
+    suspend fun setExternalTtsPackage(pkg: String) {
+        context.dataStore.edit { it[Keys.EXTERNAL_TTS_PACKAGE] = pkg.trim() }
+    }
+
+    suspend fun setEdgeChineseVoice(voiceName: String) {
+        val clean = voiceName.trim()
+        if (clean.isNotEmpty()) {
+            context.dataStore.edit { it[Keys.EDGE_CHINESE_VOICE] = clean }
+        }
     }
 
     suspend fun setBuddyPersona(personaId: String) {

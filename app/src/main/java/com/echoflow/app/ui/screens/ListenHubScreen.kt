@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,6 +87,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.echoflow.app.data.audio.ChineseVoiceSpeaker
 import com.echoflow.app.data.audio.TtsSpeaker
 import com.echoflow.app.data.local.AudioEntryEntity
 import com.echoflow.app.data.local.EchoDao
@@ -104,6 +106,7 @@ import com.echoflow.app.ui.components.InsetDivider
 import com.echoflow.app.ui.components.InsetGroupedSection
 import com.echoflow.app.ui.components.MorphingSearchPill
 import com.echoflow.app.ui.components.PodcastEditorialCover
+import com.echoflow.app.ui.components.pressScale
 import com.echoflow.app.ui.theme.EchoTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -134,6 +137,10 @@ fun ListenHubScreen(
     val playback by EchoPlaybackBus.state.collectAsState()
     val isTtsSpeaking by tts.isSpeaking.collectAsState()
     val ttsPlayingId by tts.currentPlayingId.collectAsState()
+    val chineseSpeaker = remember { ChineseVoiceSpeaker(context, settings.externalTtsPackage) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { chineseSpeaker.shutdown() }
+    }
     var entryToDelete by remember { mutableStateOf<AudioEntryEntity?>(null) }
 
     val tabs = listOf("播客广场", "AI 专属", "我的缓存", "录制抓句")
@@ -652,6 +659,8 @@ fun ListenHubScreen(
                                                         val remoteEntry = allEntries[idx]
                                                         val isPlayed = settings.playedEpisodeUrls.contains(ep.audioUrl)
                                                         val isEpPlaying = playback.audioSource == ep.audioUrl && playback.isPlaying
+                                                        val isEpLoading = playback.audioSource == ep.audioUrl && playback.isLoading
+                                                        val epPlayInteraction = remember(ep.audioUrl) { MutableInteractionSource() }
                                                         Row(
                                                             modifier = Modifier
                                                                 .fillMaxWidth()
@@ -661,25 +670,37 @@ fun ListenHubScreen(
                                                             Box(
                                                                 modifier = Modifier
                                                                     .size(40.dp)
+                                                                    .pressScale(epPlayInteraction, 0.88f)
                                                                     .clip(CircleShape)
-                                                                    .background(if (isEpPlaying) colors.cobalt.copy(alpha = 0.14f) else Color.Transparent)
-                                                                    .clickable {
+                                                                    .background(if (isEpPlaying || isEpLoading) colors.cobalt.copy(alpha = 0.14f) else Color.Transparent)
+                                                                    .clickable(
+                                                                        interactionSource = epPlayInteraction,
+                                                                        indication = null
+                                                                    ) {
                                                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                                        if (playback.audioSource == ep.audioUrl) {
+                                                                        if (playback.audioSource == ep.audioUrl && !isEpLoading) {
                                                                             EchoPlaybackService.togglePlayPause(context)
-                                                                        } else {
+                                                                        } else if (!isEpLoading) {
                                                                             EchoPlaybackService.loadQueueAndPlay(context, allEntries, idx, settings.ttsSpeed)
-                                                                            onShowToast("开始播放：${ep.title.take(18)}")
+                                                                            onShowToast("缓冲播放：${ep.title.take(18)}")
                                                                         }
                                                                     },
                                                                 contentAlignment = Alignment.Center
                                                             ) {
-                                                                Icon(
-                                                                    imageVector = if (isEpPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                                                    contentDescription = if (isEpPlaying) "暂停" else "播放",
-                                                                    tint = if (isEpPlaying) colors.cobalt else if (isPlayed) colors.subtleInk else colors.ink,
-                                                                    modifier = Modifier.size(22.dp)
-                                                                )
+                                                                if (isEpLoading) {
+                                                                    CircularProgressIndicator(
+                                                                        color = colors.cobalt,
+                                                                        strokeWidth = 2.dp,
+                                                                        modifier = Modifier.size(18.dp)
+                                                                    )
+                                                                } else {
+                                                                    Icon(
+                                                                        imageVector = if (isEpPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                                        contentDescription = if (isEpPlaying) "暂停" else "播放",
+                                                                        tint = if (isEpPlaying) colors.cobalt else if (isPlayed) colors.subtleInk else colors.ink,
+                                                                        modifier = Modifier.size(22.dp)
+                                                                    )
+                                                                }
                                                             }
                                                             Spacer(modifier = Modifier.width(8.dp))
                                                             Column(
@@ -858,24 +879,30 @@ fun ListenHubScreen(
                                         } else {
                                             isTtsSpeaking && ttsPlayingId == "lib_${entry.id}"
                                         }
+                                        val isEntryLoading = isMediaFile && playback.audioSource == entry.audioPathOrUrl && playback.isLoading
+                                        val libPlayInteraction = remember(entry.id) { MutableInteractionSource() }
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            // 独立播放/暂停三角按钮：轻点就地播放，不跳转页面
+                                            // 独立播放/暂停三角按钮：轻点就地播放，带按压回弹与缓冲转圈反馈
                                             Box(
                                                 modifier = Modifier
                                                     .size(44.dp)
+                                                    .pressScale(libPlayInteraction, 0.88f)
                                                     .clip(RoundedCornerShape(11.dp))
-                                                    .background(if (isEntryPlaying) colors.cobalt.copy(alpha = 0.14f) else colors.surfaceSubtle)
-                                                    .clickable {
+                                                    .background(if (isEntryPlaying || isEntryLoading) colors.cobalt.copy(alpha = 0.14f) else colors.surfaceSubtle)
+                                                    .clickable(
+                                                        interactionSource = libPlayInteraction,
+                                                        indication = null
+                                                    ) {
                                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         if (isMediaFile) {
-                                                            if (playback.audioSource == entry.audioPathOrUrl) {
+                                                            if (playback.audioSource == entry.audioPathOrUrl && !isEntryLoading) {
                                                                 EchoPlaybackService.togglePlayPause(context)
-                                                            } else {
+                                                            } else if (!isEntryLoading) {
                                                                 tts.stop()
                                                                 EchoPlaybackService.loadAndPlay(context, entry, entry.transcriptJson, settings.ttsSpeed)
                                                             }
@@ -883,16 +910,28 @@ fun ListenHubScreen(
                                                             if (isEntryPlaying) {
                                                                 tts.stop()
                                                             } else {
-                                                                val lines = try {
+                                                                val pairs = try {
                                                                     kotlinx.serialization.json.Json.parseToJsonElement(entry.transcriptJson)
                                                                         .let { el -> (el as? kotlinx.serialization.json.JsonArray)?.mapNotNull { item ->
-                                                                            (item as? kotlinx.serialization.json.JsonObject)?.get("en")
-                                                                                ?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                                                                            val obj = item as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+                                                                            val en = (obj["en"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@mapNotNull null
+                                                                            val zh = (obj["zh"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+                                                                            en to zh
                                                                         } }.orEmpty()
                                                                 } catch (_: Exception) { emptyList() }
-                                                                if (lines.isNotEmpty()) {
+                                                                if (pairs.isNotEmpty()) {
                                                                     EchoPlaybackService.pauseForShadowing()
-                                                                    tts.speakQueue(lines, settings.ttsSpeed, playingId = "lib_${entry.id}", speakerIdOverride = settings.voiceId)
+                                                                    if (settings.bilingualCompanion && pairs.any { it.second.isNotBlank() }) {
+                                                                        tts.speakBilingualQueue(
+                                                                            pairs = pairs,
+                                                                            rateOverride = settings.ttsSpeed,
+                                                                            playingId = "lib_${entry.id}",
+                                                                            speakerIdOverride = settings.voiceId,
+                                                                            onSpeakChinese = { zh -> chineseSpeaker.speakChineseUnified(zh, settings, tts) }
+                                                                        )
+                                                                    } else {
+                                                                        tts.speakQueue(pairs.map { it.first }, settings.ttsSpeed, playingId = "lib_${entry.id}", speakerIdOverride = settings.voiceId)
+                                                                    }
                                                                 } else {
                                                                     onShowToast("该条目暂无可播文稿")
                                                                 }
@@ -901,12 +940,20 @@ fun ListenHubScreen(
                                                     },
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                Icon(
-                                                    imageVector = if (isEntryPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                                    contentDescription = if (isEntryPlaying) "暂停" else "直接播放",
-                                                    tint = if (isEntryPlaying) colors.cobalt else colors.ink,
-                                                    modifier = Modifier.size(22.dp)
-                                                )
+                                                if (isEntryLoading) {
+                                                    CircularProgressIndicator(
+                                                        color = colors.cobalt,
+                                                        strokeWidth = 2.dp,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = if (isEntryPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                        contentDescription = if (isEntryPlaying) "暂停" else "直接播放",
+                                                        tint = if (isEntryPlaying) colors.cobalt else colors.ink,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
                                             }
                                             Spacer(modifier = Modifier.width(12.dp))
                                             // 其余区域：轻点跳详情，长按弹出删除确认

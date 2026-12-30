@@ -10,6 +10,27 @@
 
 ---
 
+## [2.0.1] - 2026-12-30
+
+### 伴听重构 & 中文三引擎语音升级
+
+- **中文语音 3 选 1（零侵权、对其他 App 零影响）**：
+  - **`Edge 免费`（默认）**：内置免 Key 的微软 Edge 在线神经语音客户端（`Sec-MS-GEC v2` 算法通过黄金向量单元测试校验，国内纯零代理直连），可选晓晓 / 云希 / 晓伊 / 云扬 / 东北特色晓北，¥0 且安装包 +0 MB。
+  - **`外部引擎`（定向绑定 MultiTTS）**：基于 `TextToSpeech(ctx, listener, enginePackage)` 定向绑定已安装的 MultiTTS 等第三方离线 TTS 引擎，**无需修改手机系统默认设置**，不带任何第三方音源包；配「打开 MultiTTS 换音色」与「试听」快捷按钮，兼容老版本社区 MultiTTS 返回码并在被系统冻结时自动重连降级。
+  - **`内置离线`**：保留本地 Kokoro 中文音色兜底。
+- **在线播客前瞻顺序解码中英伴听**：
+  - `AudioSliceTranscriber` 中的 `SherpaStreamingAsr` 升级为 `Mutex` 保护的**常驻单例**（零重复冷加载），新增 `transcribeLookaheadSentences()` 从头顺序解码并按静音端点切出带真实时间戳的完整句子。
+  - `EchoPlaybackService` 接入 12 秒前瞻管道与翻译缓存（回听 0 重复计费），彻底修复旧版 `160ms` 窄窗口漏句 Bug 与暂停时未停掉 Kokoro 中文语音的 Bug；内置示例文稿同步支持中英交替伴听。
+- **清理 404 死链 & 重标 14 档零代理实测直连播客源**：
+  - 移除实测返回 404 / SSL EOF 的 3 个 `feed.cri.cn`、`HBR` 与不稳定 `Melding 46`，按纯零代理实测结果补入并重标 `All Ears English`、`Espresso English`、`NPR Up First / Planet Money / Life Kit / Short Wave`、`Conan Needs A Friend`、`Hard Fork`、`Business Skills 360`、`Curious Minds`、`Speak English Now`、`CGTN Round Table / Deep Dive / Forbidden City`、`My China Story` 等 **14 档直连源**（5 大分类全覆盖）。
+- **防卡死起播 + 播放键物理反馈 + 拍照防遮挡 + 尾音截断修复**：
+  - 远端播客自动解包追踪重定向、带 `User-Agent`、`12s` 硬超时防假死；起播延迟 `1.2s` 后再做增量流式缓冲，不再抢占首帧带宽。
+  - 全局悬浮播放器与随身听列表播放键统一补齐 `pressScale` 按压缩放、触觉反馈与 `isLoading` 缓冲转圈。
+  - 切到「识物」页时自动隐藏悬浮播放器，彻底告别遮挡气泡词卡与快门按钮。
+  - 修复 `TtsSpeaker.playPcmChunked()` 尾音被 `pause()+flush()` 掐断的 Bug：正常播完追加 `140ms` 静音垫尾并等待硬件播放头播完最后一帧后再释放。
+
+---
+
 ## [2.0.0] - 2026-12-30
 
 ### 体验重构版 · 月相/晨曦悬浮播放器、双模式伴听、快拍识物与直连播客

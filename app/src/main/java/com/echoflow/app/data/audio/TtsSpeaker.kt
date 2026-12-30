@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -319,6 +320,63 @@ class TtsSpeaker(context: Context) {
         }
     }
 
+    /**
+     * 双语交替伴听队列（适用于内置示例等无音轨文稿）：一句英文 → 停顿 → 中文 → 下一句英文。
+     */
+    fun speakBilingualQueue(
+        pairs: List<Pair<String, String>>,
+        rateOverride: Float? = null,
+        playingId: String? = null,
+        speakerIdOverride: Int? = null,
+        onSpeakChinese: (suspend (String) -> Unit)? = null,
+        onRealSecondPlayed: ((Int) -> Unit)? = null
+    ) {
+        val cleaned = pairs.map { it.first.trim() to it.second.trim() }.filter { it.first.isNotEmpty() }
+        if (cleaned.isEmpty()) return
+        val targetRate = (rateOverride ?: speed).coerceIn(0.6f, 1.4f)
+        val targetSpeaker = speakerIdOverride ?: defaultSpeakerId
+
+        val myGen = stopInternalAndNextGen()
+        _isSpeaking.value = true
+        _currentPlayingId.value = playingId
+
+        activeJob = scope.launch {
+            val tracker = HonestPlaybackTracker()
+            try {
+                val engine = ensureOfflineTts()
+                if (myGen != generationId.get()) return@launch
+                for ((en, zh) in cleaned) {
+                    if (myGen != generationId.get()) break
+                    if (engine != null) {
+                        val pcm = synthesizeCached(en, targetSpeaker, targetRate, expectedGen = myGen)
+                        if (myGen != generationId.get()) break
+                        if (pcm != null && pcm.first.isNotEmpty()) {
+                            playPcmChunked(pcm.first, pcm.second, myGen, tracker, onRealSecondPlayed)
+                        }
+                    } else if (systemTtsReady) {
+                        speakWithSystemFallback(listOf(en), targetRate, playingId)
+                        delay(1800L)
+                    }
+                    if (myGen != generationId.get()) break
+                    if (zh.isNotBlank() && onSpeakChinese != null) {
+                        delay(160L)
+                        if (myGen != generationId.get()) break
+                        onSpeakChinese.invoke(zh)
+                        delay(120L)
+                    }
+                }
+            } catch (_: CancellationException) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "Bilingual queue error: ${t.message}")
+            } finally {
+                if (myGen == generationId.get()) {
+                    activeJob = null
+                    markIdle()
+                }
+            }
+        }
+    }
+
     private fun playPcmChunked(
         pcm16: ShortArray,
         sampleRate: Int,
@@ -356,6 +414,7 @@ class TtsSpeaker(context: Context) {
         }
 
         activeTrack = localTrack
+        var completedNaturally = false
         try {
             localTrack.play()
             var offset = 0
@@ -372,16 +431,32 @@ class TtsSpeaker(context: Context) {
                 if (delta > 0) onRealSecondPlayed?.invoke(delta)
             }
             if (myGen == generationId.get()) {
+                // 追加 140ms 静音垫尾并等待硬件播放头播完最后一帧，彻底消除末尾截断咔哒声
+                val tailFrames = (sampleRate * 0.14f).toInt().coerceAtLeast(512)
+                val silenceTail = ShortArray(tailFrames)
+                localTrack.write(silenceTail, 0, silenceTail.size)
+                localTrack.stop()
+                val targetHead = pcm16.size
+                var waitedMs = 0L
+                while (myGen == generationId.get() && waitedMs < 480L) {
+                    val head = runCatching { localTrack.playbackHeadPosition }.getOrDefault(targetHead)
+                    if (head >= targetHead) break
+                    Thread.sleep(25L)
+                    waitedMs += 25L
+                }
+                completedNaturally = (myGen == generationId.get())
                 val finalDelta = tracker.recordElapsedMs(System.currentTimeMillis() - lastTickMs)
                 if (finalDelta > 0) onRealSecondPlayed?.invoke(finalDelta)
             }
         } catch (_: Throwable) {
         } finally {
-            // 只安全释放自己创建的 localTrack，避免误杀新开始的播放
+            // 只安全释放自己创建的 localTrack；仅在被打断时才 flush() 瞬切
             if (activeTrack === localTrack) activeTrack = null
-            try { localTrack.pause() } catch (_: Throwable) {}
-            try { localTrack.flush() } catch (_: Throwable) {}
-            try { localTrack.stop() } catch (_: Throwable) {}
+            if (!completedNaturally) {
+                try { localTrack.pause() } catch (_: Throwable) {}
+                try { localTrack.flush() } catch (_: Throwable) {}
+                try { localTrack.stop() } catch (_: Throwable) {}
+            }
             try { localTrack.release() } catch (_: Throwable) {}
         }
     }

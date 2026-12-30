@@ -129,7 +129,7 @@ fun RecordingDetailScreen(
         }
     }
     var segToDelete by remember { mutableStateOf<TranscriptSegment?>(null) }
-    val chineseSpeaker = remember { ChineseVoiceSpeaker(context) }
+    val chineseSpeaker = remember { ChineseVoiceSpeaker(context, settings.externalTtsPackage) }
     val isRemoteUrl = entry.audioPathOrUrl.startsWith("http")
     val hasMediaSource = remember(entry.audioPathOrUrl) {
         isRemoteUrl || (entry.audioPathOrUrl.startsWith("/") && File(entry.audioPathOrUrl).exists())
@@ -240,11 +240,20 @@ fun RecordingDetailScreen(
                     tts.stop()
                     ttsPlaying = false
                 } else {
-                    val lines = segments.map { it.en }
-                    if (lines.isNotEmpty()) {
+                    val pairs = segments.map { it.en to it.zh }
+                    if (pairs.isNotEmpty()) {
                         ttsPlaying = true
                         tts.setOnStateChanged { ttsPlaying = false }
-                        tts.speakQueue(lines, speed, speakerIdOverride = settings.voiceId)
+                        if (settings.bilingualCompanion && pairs.any { it.second.isNotBlank() }) {
+                            tts.speakBilingualQueue(
+                                pairs = pairs,
+                                rateOverride = speed,
+                                speakerIdOverride = settings.voiceId,
+                                onSpeakChinese = { zh -> chineseSpeaker.speakChineseUnified(zh, settings, tts) }
+                            )
+                        } else {
+                            tts.speakQueue(pairs.map { it.first }, speed, speakerIdOverride = settings.voiceId)
+                        }
                     }
                 }
             },
@@ -870,10 +879,7 @@ private suspend fun runTtsSandwichRescue(
     val zhLine = seg.zh.trim()
     if (zhLine.isNotEmpty()) {
         onStatus("三明治 2/3 · $zhLine")
-        val neuralDone = tts.speakChineseBlocking(zhLine, settings.chineseVoiceId)
-        if (!neuralDone) {
-            chineseSpeaker.speakBlocking(zhLine)
-        }
+        chineseSpeaker.speakChineseUnified(zhLine, settings, tts)
     } else {
         onStatus("三明治 2/3 · 揭晓原句")
         delay(1200L)

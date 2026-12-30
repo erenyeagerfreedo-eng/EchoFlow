@@ -58,7 +58,6 @@ object RssXmlParser {
     private val itemRegex = Regex("<item[\\s>]([\\s\\S]*?)</item>", RegexOption.IGNORE_CASE)
     private val enclosureRegex = Regex("<enclosure[^>]*url=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
     private val podtracRegex = Regex("^https?://(?:dts|www)\\.podtrac\\.com/(?:pts/)?redirect\\.(?:mp3|m4a|aac)/(.+)$", RegexOption.IGNORE_CASE)
-    private val podderRegex = Regex("^https?://traffic\\.megaphone\\.fm/", RegexOption.IGNORE_CASE)
 
     fun unwrapTrackingRedirect(rawUrl: String): String {
         val url = rawUrl.trim()
@@ -170,18 +169,13 @@ object ApplePodcastSearchParser {
 }
 
 object RssPodcastClient {
+    /**
+     * 经过纯零代理国内直连实测（RSS + MP3 双 200）的精选播客库：
+     * - 14 档国内零代理直连，5 大分类全覆盖
+     * - 4 档海外高人气源标记为 domesticDirect = false（需加速/中转）
+     */
     val curatedFeeds = listOf(
         // ── 日常 (Daily) ──
-        PodcastFeed(
-            id = "cri_drive",
-            name = "China Drive",
-            level = "直连日常",
-            accent = "多元",
-            rssUrl = "https://feed.cri.cn/rss/4bb748e6-85d8-41db-b20c-4f57ce5f65a6.xml",
-            category = PodcastCategory.DAILY,
-            domesticDirect = true,
-            difficulty = "BEGINNER"
-        ),
         PodcastFeed(
             id = "cgtn_roundtable",
             name = "Round Table China",
@@ -193,6 +187,26 @@ object RssPodcastClient {
             difficulty = "INTERMEDIATE"
         ),
         PodcastFeed(
+            id = "all_ears",
+            name = "All Ears English",
+            level = "中级日常",
+            accent = "美音",
+            rssUrl = "https://feeds.megaphone.fm/allearsenglish",
+            category = PodcastCategory.DAILY,
+            domesticDirect = true,
+            difficulty = "INTERMEDIATE"
+        ),
+        PodcastFeed(
+            id = "espresso",
+            name = "Espresso English",
+            level = "短平快口语",
+            accent = "美音",
+            rssUrl = "https://rss.libsyn.com/shows/56803/destinations/212704.xml",
+            category = PodcastCategory.DAILY,
+            domesticDirect = true,
+            difficulty = "BEGINNER"
+        ),
+        PodcastFeed(
             id = "culips",
             name = "Culips Everyday English",
             level = "生活口语",
@@ -202,44 +216,34 @@ object RssPodcastClient {
             domesticDirect = false,
             difficulty = "BEGINNER"
         ),
-        PodcastFeed(
-            id = "espresso",
-            name = "Espresso English",
-            level = "短平快口语",
-            accent = "美音",
-            rssUrl = "https://rss.libsyn.com/shows/56803/destinations/212704.xml",
-            category = PodcastCategory.DAILY,
-            domesticDirect = false,
-            difficulty = "BEGINNER"
-        ),
-        PodcastFeed(
-            id = "all_ears",
-            name = "All Ears English",
-            level = "中级日常",
-            accent = "美音",
-            rssUrl = "https://feeds.megaphone.fm/allearsenglish",
-            category = PodcastCategory.DAILY,
-            domesticDirect = false,
-            difficulty = "INTERMEDIATE"
-        ),
 
         // ── 新闻 (News) ──
         PodcastFeed(
-            id = "cri_news",
-            name = "News & Reports",
-            level = "直连短讯",
+            id = "cgtn_deepdive",
+            name = "Deep Dive",
+            level = "直连深度",
             accent = "清晰",
-            rssUrl = "https://feed.cri.cn/rss/3750bb9a-3b39-4c96-a465-77877e9833a9.xml",
+            rssUrl = "https://cgtn-radio-data.cgtn.com/rss/programother/110",
             category = PodcastCategory.NEWS,
             domesticDirect = true,
             difficulty = "INTERMEDIATE"
         ),
         PodcastFeed(
-            id = "melding_world",
-            name = "World Today",
-            level = "直连时事",
-            accent = "多元",
-            rssUrl = "https://aezfm.meldingcloud.com/rss/program/46",
+            id = "npr_upfirst",
+            name = "NPR Up First",
+            level = "晨间短讯",
+            accent = "美音",
+            rssUrl = "https://feeds.npr.org/510318/podcast.xml",
+            category = PodcastCategory.NEWS,
+            domesticDirect = true,
+            difficulty = "NATIVE"
+        ),
+        PodcastFeed(
+            id = "npr_planetmoney",
+            name = "NPR Planet Money",
+            level = "趣味财经",
+            accent = "美音",
+            rssUrl = "https://feeds.npr.org/510289/podcast.xml",
             category = PodcastCategory.NEWS,
             domesticDirect = true,
             difficulty = "INTERMEDIATE"
@@ -254,24 +258,24 @@ object RssPodcastClient {
             domesticDirect = false,
             difficulty = "BEGINNER"
         ),
-        PodcastFeed(
-            id = "npr_upfirst",
-            name = "NPR Up First",
-            level = "晨间短讯",
-            accent = "美音",
-            rssUrl = "https://feeds.npr.org/510318/podcast.xml",
-            category = PodcastCategory.NEWS,
-            domesticDirect = false,
-            difficulty = "NATIVE"
-        ),
 
         // ── 脱口秀 (Talk Show) ──
         PodcastFeed(
-            id = "cri_soundstage",
-            name = "The Sound Stage",
-            level = "直连闲聊",
-            accent = "多元",
-            rssUrl = "https://feed.cri.cn/rss/c02ed55c-ce42-4ddc-8d63-af3b8170568d.xml",
+            id = "conan",
+            name = "Conan Needs A Friend",
+            level = "名人脱口秀",
+            accent = "美音",
+            rssUrl = "https://feeds.simplecast.com/dHoohVNH",
+            category = PodcastCategory.TALK,
+            domesticDirect = true,
+            difficulty = "NATIVE"
+        ),
+        PodcastFeed(
+            id = "npr_lifekit",
+            name = "NPR Life Kit",
+            level = "生活对谈",
+            accent = "美音",
+            rssUrl = "https://feeds.npr.org/510338/podcast.xml",
             category = PodcastCategory.TALK,
             domesticDirect = true,
             difficulty = "INTERMEDIATE"
@@ -286,28 +290,8 @@ object RssPodcastClient {
             domesticDirect = false,
             difficulty = "INTERMEDIATE"
         ),
-        PodcastFeed(
-            id = "conan",
-            name = "Conan Needs A Friend",
-            level = "名人脱口秀",
-            accent = "美音",
-            rssUrl = "https://feeds.simplecast.com/dHoohVNH",
-            category = PodcastCategory.TALK,
-            domesticDirect = false,
-            difficulty = "NATIVE"
-        ),
 
         // ── 科技职场 (Tech & Work) ──
-        PodcastFeed(
-            id = "skills360",
-            name = "Business Skills 360",
-            level = "职场精听",
-            accent = "美音",
-            rssUrl = "https://feeds.feedburner.com/Skills360",
-            category = PodcastCategory.TECH,
-            domesticDirect = false,
-            difficulty = "BEGINNER"
-        ),
         PodcastFeed(
             id = "hard_fork",
             name = "Hard Fork",
@@ -315,30 +299,50 @@ object RssPodcastClient {
             accent = "美音",
             rssUrl = "https://feeds.simplecast.com/l2i9YnTd",
             category = PodcastCategory.TECH,
-            domesticDirect = false,
+            domesticDirect = true,
             difficulty = "NATIVE"
         ),
         PodcastFeed(
-            id = "hbr_ideacast",
-            name = "HBR IdeaCast",
-            level = "职场管理",
+            id = "skills360",
+            name = "Business Skills 360",
+            level = "职场精听",
             accent = "美音",
-            rssUrl = "https://feeds.harvardbusiness.org/harvardbusiness/ideacast",
+            rssUrl = "https://feeds.feedburner.com/Skills360",
             category = PodcastCategory.TECH,
-            domesticDirect = false,
-            difficulty = "NATIVE"
+            domesticDirect = true,
+            difficulty = "BEGINNER"
         ),
 
         // ── 故事科普 (Stories & Ideas) ──
         PodcastFeed(
-            id = "speak_now",
-            name = "Speak English Now",
-            level = "慢速故事",
-            accent = "美音",
-            rssUrl = "https://rss.libsyn.com/shows/95915/destinations/491662.xml",
+            id = "cgtn_forbidden",
+            name = "Two Years in the Forbidden City",
+            level = "直连人文",
+            accent = "清晰",
+            rssUrl = "https://cgtn-radio-data.cgtn.com/rss/programother/108",
             category = PodcastCategory.STORIES,
-            domesticDirect = false,
+            domesticDirect = true,
             difficulty = "BEGINNER"
+        ),
+        PodcastFeed(
+            id = "melding_chinastory",
+            name = "My China Story",
+            level = "直连故事",
+            accent = "多元",
+            rssUrl = "https://aezfm.meldingcloud.com/rss/program/48",
+            category = PodcastCategory.STORIES,
+            domesticDirect = true,
+            difficulty = "BEGINNER"
+        ),
+        PodcastFeed(
+            id = "npr_shortwave",
+            name = "NPR Short Wave",
+            level = "科学短故事",
+            accent = "美音",
+            rssUrl = "https://feeds.npr.org/510351/podcast.xml",
+            category = PodcastCategory.STORIES,
+            domesticDirect = true,
+            difficulty = "INTERMEDIATE"
         ),
         PodcastFeed(
             id = "curious_minds",
@@ -347,8 +351,18 @@ object RssPodcastClient {
             accent = "英音",
             rssUrl = "https://feeds.transistor.fm/leonardo-english-english-language-learning-for-curious-minds",
             category = PodcastCategory.STORIES,
-            domesticDirect = false,
+            domesticDirect = true,
             difficulty = "INTERMEDIATE"
+        ),
+        PodcastFeed(
+            id = "speak_now",
+            name = "Speak English Now",
+            level = "慢速故事",
+            accent = "美音",
+            rssUrl = "https://rss.libsyn.com/shows/95915/destinations/491662.xml",
+            category = PodcastCategory.STORIES,
+            domesticDirect = true,
+            difficulty = "BEGINNER"
         ),
         PodcastFeed(
             id = "ted_daily",
@@ -396,9 +410,9 @@ object RssPodcastClient {
     fun cachedArtwork(feedName: String): String = artworkCache[feedName].orEmpty()
 
     private val probeClient = OkHttpClient.Builder()
-        .callTimeout(1800, TimeUnit.MILLISECONDS)
-        .connectTimeout(1500, TimeUnit.MILLISECONDS)
-        .readTimeout(1500, TimeUnit.MILLISECONDS)
+        .callTimeout(2500, TimeUnit.MILLISECONDS)
+        .connectTimeout(2000, TimeUnit.MILLISECONDS)
+        .readTimeout(2000, TimeUnit.MILLISECONDS)
         .followRedirects(false)
         .build()
 
@@ -552,7 +566,6 @@ object RssPodcastClient {
 
         val errMsg = firstAttempt.exceptionOrNull()?.message.orEmpty()
 
-        // Try self-healing migrated RSS URL via Apple Podcasts lookup for global feeds
         if (!feed.domesticDirect && proxyBase.isBlank()) {
             val healedFeed = searchApplePodcasts(feed.name, limit = 1).getOrNull()?.firstOrNull()
             if (healedFeed != null && healedFeed.rssUrl != feed.rssUrl) {
@@ -575,25 +588,33 @@ object RssPodcastClient {
         firstAttempt
     }
 
-    suspend fun downloadAudio(
+    private fun resolveAudioUrl(url: String, proxyBase: String): String {
+        val cleanUrl = RssXmlParser.unwrapTrackingRedirect(url)
+        val isDomesticAudio = cleanUrl.contains(".cgtn.com", true) ||
+            cleanUrl.contains(".meldingcloud.com", true)
+        return if (!isDomesticAudio && proxyBase.isNotBlank()) {
+            rewriteWithProxy(cleanUrl, proxyBase)
+        } else {
+            cleanUrl
+        }
+    }
+
+    /**
+     * 增量流式边下边写盘：每写入约 128 KB 回调一次已落盘字节数，
+     * 供前瞻解码器在头 220 KB 落盘时立即开始预转写，不必等整集 30 MB 下完。
+     */
+    suspend fun streamDownloadIncremental(
         url: String,
         destFile: File,
-        proxyBase: String = ""
+        proxyBase: String = "",
+        onBytesWritten: (Long) -> Unit = {}
     ): Result<File> = withContext(Dispatchers.IO) {
         try {
             destFile.parentFile?.mkdirs()
-            val cleanUrl = RssXmlParser.unwrapTrackingRedirect(url)
-            val isDomesticAudio = cleanUrl.contains(".cri.cn", true) ||
-                cleanUrl.contains(".cgtn.com", true) ||
-                cleanUrl.contains(".meldingcloud.com", true)
-            val finalUrl = if (!isDomesticAudio && proxyBase.isNotBlank()) {
-                rewriteWithProxy(cleanUrl, proxyBase)
-            } else {
-                cleanUrl
-            }
+            val finalUrl = resolveAudioUrl(url, proxyBase)
             val req = Request.Builder()
                 .url(finalUrl)
-                .addHeader("User-Agent", "EchoFlow/2.0 Android")
+                .addHeader("User-Agent", "EchoFlow/2.0 (Android)")
                 .get()
                 .build()
             downloadClient.newCall(req).execute().use { resp ->
@@ -601,16 +622,37 @@ object RssPodcastClient {
                     return@withContext Result.failure(IllegalStateException("下载失败（HTTP ${resp.code}）"))
                 }
                 val body = resp.body ?: return@withContext Result.failure(IllegalStateException("空响应"))
+                val buf = ByteArray(16 * 1024)
+                var total = 0L
+                var lastNotify = 0L
                 body.byteStream().use { input ->
                     FileOutputStream(destFile).use { output ->
-                        input.copyTo(output, bufferSize = 32 * 1024)
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            output.write(buf, 0, read)
+                            total += read
+                            if (total - lastNotify >= 128 * 1024L) {
+                                output.flush()
+                                lastNotify = total
+                                onBytesWritten(total)
+                            }
+                        }
+                        output.flush()
                     }
                 }
+                onBytesWritten(total)
             }
             Result.success(destFile)
         } catch (e: Exception) {
-            destFile.delete()
+            if (destFile.length() < 128 * 1024L) destFile.delete()
             Result.failure(IllegalStateException("缓存失败：${e.message}"))
         }
     }
+
+    suspend fun downloadAudio(
+        url: String,
+        destFile: File,
+        proxyBase: String = ""
+    ): Result<File> = streamDownloadIncremental(url, destFile, proxyBase)
 }

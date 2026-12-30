@@ -503,6 +503,7 @@ fun EchoAppRoot(
             }
 
             // Global floating mini-player (Dark Moon Phase / Light Dawn Sun) + bottom dock
+            // Auto-hide mini-player on PHOTO tab so shutter & word cards are never blocked
             if (overlayRoute is OverlayRoute.None) {
                 Column(
                     modifier = Modifier
@@ -511,7 +512,7 @@ fun EchoAppRoot(
                         .padding(horizontal = 18.dp, vertical = 12.dp),
                     verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)
                 ) {
-                    if (playback.audioSource.isNotBlank()) {
+                    if (currentTab != MainTab.PHOTO && playback.audioSource.isNotBlank()) {
                         GlobalMiniPlayerOverlay(
                             playback = playback,
                             expanded = miniPlayerExpanded,
