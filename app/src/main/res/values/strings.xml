@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">EchoFlow</string>
+    <string name="widget_mascot_label">Echo 小狐狸陪伴卡</string>
+    <string name="widget_mascot_desc">戴耳机小伙伴随早晚问候，桌面一键播今日播客或拍照识物</string>
+    <string name="widget_polaroid_label">Echo 生活拍立得</string>
+    <string name="widget_polaroid_desc">展示最近拍下的实景英文单词与例句，点小喇叭直接发音</string>
+</resources>

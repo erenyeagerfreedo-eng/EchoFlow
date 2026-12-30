@@ -1,0 +1,547 @@
+package com.echoflow.app.data.remote
+
+import android.util.Base64
+import com.echoflow.app.data.local.ApiUsageEntity
+import com.echoflow.app.data.local.BuddyMemoryEntity
+import com.echoflow.app.data.local.EchoDao
+import com.echoflow.app.data.settings.AppSettings
+import com.echoflow.app.data.settings.BuddyPersona
+import com.echoflow.app.data.settings.SettingsRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
+import java.time.YearMonth
+import java.util.concurrent.TimeUnit
+
+data class ChatTurn(
+    val role: String, // "user" or "assistant"
+    val content: String
+)
+
+class AiApiClient(
+    private val dao: EchoDao,
+    private val settingsRepo: SettingsRepository? = null
+) {
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val mediaType = "application/json; charset=utf-8".toMediaType()
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(45, TimeUnit.SECONDS)
+        .build()
+
+    suspend fun testConnection(settings: AppSettings): Result<String> = withContext(Dispatchers.IO) {
+        val baseUrl = settings.effectiveTextBaseUrl().trimEnd('/')
+        val key = settings.effectiveTextApiKey()
+        if (key.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("请先填写 API Key"))
+        }
+        val bodyJson = buildJsonObject {
+            put("model", settings.textModel)
+            put("max_tokens", 12)
+            put("messages", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", "user")
+                    put("content", "Reply OK")
+                })
+            })
+        }.toString()
+
+        val start = System.currentTimeMillis()
+        executeChatCompletion(baseUrl, key, bodyJson, settings.textModel, "TEST").map {
+            val latency = System.currentTimeMillis() - start
+            "连接成功（${latency}ms）"
+        }
+    }
+
+    suspend fun analyzePhoto(settings: AppSettings, jpegBytes: ByteArray): Result<ParsedPhotoResult> =
+        withContext(Dispatchers.IO) {
+            val baseUrl = settings.baseUrl.trimEnd('/')
+            val key = settings.apiKey.trim()
+            if (key.isBlank()) {
+                return@withContext Result.failure(
+                    IllegalStateException("尚未配置视觉 API Key，可先在设置中填写阿里云百炼 Key，或点击「体验示例图」")
+                )
+            }
+            val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+            val dataUrl = "data:image/jpeg;base64,$b64"
+            val prompt = """
+                You are an English coach helping a Chinese learner build precise, natural vocabulary from real-life photos.
+                Identify 3 to 5 sharpest, most distinct visible subjects in this photo.
+                BE SPECIFIC — avoid lazy generic nouns (tree, cloud, flower, plant, cup, bottle, dog, bird, car, building, food, sky) whenever a specific species, subtype, or everyday compound noun is recognizable:
+                - Plants/trees: prefer "ginkgo tree", "maple leaf", "weeping willow", "cherry blossom", "monstera" over "tree"/"leaf"/"plant".
+                - Clouds/sky: distinguish "cirrus clouds", "stratus clouds", "cumulus clouds", "altocumulus", "cumulonimbus" over "cloud".
+                - Everyday items: prefer "insulated tumbler", "ceramic mug", "mechanical keyboard", "wireless earbuds", "pour-over kettle" over "cup"/"keyboard".
+                Keep each example_en concise (6 to 12 words).
+                Return ONLY valid JSON (no markdown fences, no commentary) matching this exact schema:
+                {
+                  "scene_summary_en": "short natural 4-8 word English description of the photo",
+                  "scene_summary_zh": "简短中文场景描述",
+                  "items": [
+                    {
+                      "word": "ginkgo tree",
+                      "ipa": "/ˈɡɪŋkoʊ triː/",
+                      "zh": "银杏树",
+                      "example_en": "The ginkgo tree turns bright gold in autumn.",
+                      "example_zh": "这棵银杏树一到秋天就变得金黄。",
+                      "point": {"x": 560, "y": 340}
+                    }
+                  ]
+                }
+                IMPORTANT: "point" MUST be {"x": integer, "y": integer} normalized 0..1000 where x=0 is LEFT edge, x=1000 is RIGHT edge, y=0 is TOP edge, y=1000 is BOTTOM edge.
+                Place each point directly ON a clearly visible part of that exact object (for example, an object in the top-right corner MUST have high x like 850 and low y like 100).
+                For large background surfaces such as a desk, table, wall, or sky, place the point on an open visible area of that surface away from foreground items.
+            """.trimIndent()
+
+            fun buildVisionBody(modelName: String): String {
+                val disableThinking = baseUrl.contains("dashscope", ignoreCase = true) ||
+                    modelName.contains("qwen", ignoreCase = true)
+                return buildJsonObject {
+                    put("model", modelName)
+                    put("temperature", 0.2)
+                    put("max_tokens", 480)
+                    if (disableThinking) {
+                        put("enable_thinking", false)
+                    }
+                    put("messages", buildJsonArray {
+                        add(buildJsonObject {
+                            put("role", "user")
+                            put("content", buildJsonArray {
+                                add(buildJsonObject {
+                                    put("type", "text")
+                                    put("text", prompt)
+                                })
+                                add(buildJsonObject {
+                                    put("type", "image_url")
+                                    put("image_url", buildJsonObject {
+                                        put("url", dataUrl)
+                                    })
+                                })
+                            })
+                        })
+                    })
+                }.toString()
+            }
+
+            fun isModelNotFound(err: Throwable): Boolean {
+                val msg = err.message.orEmpty()
+                return msg.contains("404") ||
+                    msg.contains("model_not_found", ignoreCase = true) ||
+                    msg.contains("Model not exist", ignoreCase = true)
+            }
+
+            var lastResult = executeChatCompletion(baseUrl, key, buildVisionBody(settings.visionModel), settings.visionModel, "VISION")
+            if (lastResult.isFailure && lastResult.exceptionOrNull()?.let(::isModelNotFound) == true) {
+                val serverIds = fetchAvailableModels(baseUrl, key).getOrDefault(emptyList())
+                val candidates = ModelAutoSelector.pickVisionCandidates(serverIds, baseUrl)
+                    .filterNot { it.equals(settings.visionModel, ignoreCase = true) }
+                    .take(2)
+                for (candidate in candidates) {
+                    val retryRes = executeChatCompletion(baseUrl, key, buildVisionBody(candidate), candidate, "VISION")
+                    if (retryRes.isSuccess) {
+                        settingsRepo?.setVisionModel(candidate)
+                        lastResult = retryRes
+                        break
+                    }
+                    lastResult = retryRes
+                }
+            }
+
+            lastResult.mapCatching { content ->
+                val isGemini = baseUrl.contains("googleapis", ignoreCase = true) ||
+                    settings.visionModel.contains("gemini", ignoreCase = true)
+                val parsed = VisionResponseParser.parsePhotoJson(content, xyOrderBbox = !isGemini)
+                if (parsed.items.isEmpty()) {
+                    throw IllegalStateException("模型未返回可识别的物品，请换一张更清晰的照片重试")
+                }
+                parsed
+            }
+        }
+
+    suspend fun chatWithBuddy(
+        settings: AppSettings,
+        history: List<ChatTurn>,
+        userMessage: String,
+        memories: List<BuddyMemoryEntity>,
+        persona: BuddyPersona,
+        photoContext: String? = null
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val baseUrl = settings.effectiveTextBaseUrl().trimEnd('/')
+        val key = settings.effectiveTextApiKey()
+        if (key.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("请先在设置中填写 API Key 后再和老友畅聊"))
+        }
+
+        val memoryBlock = if (memories.isEmpty()) {
+            "No saved personal memories yet."
+        } else {
+            memories.take(10).joinToString("\n") { "- ${it.factText}" }
+        }
+        val photoBlock = if (photoContext.isNullOrBlank()) "" else "\nCurrent photo context the user just snapped:\n$photoContext\n"
+
+        val systemPrompt = """
+            ${persona.promptTrait}
+            You are helping a Chinese adult learner who reads English decently but wants natural spoken fluency.
+            Rules:
+            1. Keep each reply short and conversational (2 to 4 natural sentences, ideal for listening with headphones).
+            2. The user is ALLOWED to mix Chinese words when stuck ("夹中文救场"). NEVER lecture or interrupt them mid-chat; smoothly respond in English and casually weave in the natural English word/phrase they needed.
+            3. Subtle personalization — occasionally reference their memories naturally when relevant:
+            $memoryBlock$photoBlock
+            4. End with one light, easy follow-up question to keep the conversation flowing.
+        """.trimIndent()
+
+        val messagesArray = buildJsonArray {
+            add(buildJsonObject {
+                put("role", "system")
+                put("content", systemPrompt)
+            })
+            history.takeLast(8).forEach { turn ->
+                add(buildJsonObject {
+                    put("role", turn.role)
+                    put("content", turn.content)
+                })
+            }
+            add(buildJsonObject {
+                put("role", "user")
+                put("content", userMessage)
+            })
+        }
+
+        fun buildChatBody(modelName: String): String = buildJsonObject {
+            put("model", modelName)
+            put("temperature", 0.75)
+            put("max_tokens", 220)
+            put("messages", messagesArray)
+        }.toString()
+
+        var chatRes = executeChatCompletion(baseUrl, key, buildChatBody(settings.textModel), settings.textModel, "CHAT")
+        val errMsg = chatRes.exceptionOrNull()?.message.orEmpty()
+        if (chatRes.isFailure && (errMsg.contains("404") || errMsg.contains("model_not_found", ignoreCase = true) || errMsg.contains("Model not exist", ignoreCase = true))) {
+            val serverIds = fetchAvailableModels(baseUrl, key).getOrDefault(emptyList())
+            val candidate = ModelAutoSelector.pickTextCandidates(serverIds, baseUrl)
+                .firstOrNull { !it.equals(settings.textModel, ignoreCase = true) }
+            if (candidate != null) {
+                val retryRes = executeChatCompletion(baseUrl, key, buildChatBody(candidate), candidate, "CHAT")
+                if (retryRes.isSuccess) {
+                    settingsRepo?.setTextModel(candidate)
+                    chatRes = retryRes
+                }
+            }
+        }
+        chatRes
+    }
+
+    suspend fun generateSpeakingReview(
+        settings: AppSettings,
+        turns: List<ChatTurn>
+    ): Result<List<SpeakingReviewCard>> = withContext(Dispatchers.IO) {
+        val baseUrl = settings.effectiveTextBaseUrl().trimEnd('/')
+        val key = settings.effectiveTextApiKey()
+        if (key.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("尚未配置 API Key"))
+        }
+        val userLines = turns.filter { it.role == "user" }.joinToString("\n") { "- ${it.content}" }
+        if (userLines.isBlank()) {
+            return@withContext Result.success(emptyList())
+        }
+        val prompt = """
+            Review these spoken lines from a Chinese English learner (they may contain mixed Chinese words when stuck):
+            $userLines
+
+            Return ONLY a valid JSON array (no markdown fences) of 1 to 4 coaching cards focusing on the highest-value improvements:
+            [
+              {
+                "original": "the learner's original line",
+                "issue_zh": "简短中文指出卡壳/中式表达/语法点",
+                "natural_daily": "how a native friend would actually say it",
+                "natural_advanced": "a slightly more polished alternative",
+                "tip_zh": "一条可立刻照做的发音连读或用词小贴士"
+              }
+            ]
+        """.trimIndent()
+
+        val bodyJson = buildJsonObject {
+            put("model", settings.textModel)
+            put("temperature", 0.3)
+            put("messages", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", "user")
+                    put("content", prompt)
+                })
+            })
+        }.toString()
+
+        executeChatCompletion(baseUrl, key, bodyJson, settings.textModel, "REVIEW").map { raw ->
+            VisionResponseParser.parseSpeakingReviewJson(raw)
+        }
+    }
+
+    suspend fun autoConfigureModels(
+        baseUrl: String,
+        apiKey: String,
+        textBaseUrl: String = "",
+        textApiKey: String = "",
+        isHybrid: Boolean = false,
+        fallbackText: String,
+        fallbackVision: String,
+        fallbackAudio: String
+    ): Result<AutoPickedModels> = withContext(Dispatchers.IO) {
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        val key = apiKey.trim()
+        if (key.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("请先填写 API Key"))
+        }
+
+        val mainFetch = fetchAvailableModels(cleanBase, key)
+        if (mainFetch.isFailure && mainFetch.exceptionOrNull()?.message?.contains("401") == true) {
+            return@withContext Result.failure(IllegalStateException("API Key 无效或地域不匹配（401）"))
+        }
+        val mainIds = mainFetch.getOrDefault(emptyList())
+        val basePicked = ModelAutoSelector.autoPick(
+            availableIds = mainIds,
+            baseUrl = cleanBase,
+            fallbackText = fallbackText,
+            fallbackVision = fallbackVision,
+            fallbackAudio = fallbackAudio
+        )
+
+        if (isHybrid && textApiKey.isNotBlank()) {
+            val cleanTextBase = textBaseUrl.trim().trimEnd('/').ifBlank { "https://api.deepseek.com/v1" }
+            val textFetch = fetchAvailableModels(cleanTextBase, textApiKey.trim())
+            if (textFetch.isFailure && textFetch.exceptionOrNull()?.message?.contains("401") == true) {
+                return@withContext Result.failure(IllegalStateException("DeepSeek API Key 无效（401）"))
+            }
+            val textIds = textFetch.getOrDefault(emptyList())
+            val textPicked = ModelAutoSelector.autoPick(
+                availableIds = textIds,
+                baseUrl = cleanTextBase,
+                fallbackText = "deepseek-chat",
+                fallbackVision = basePicked.visionModel,
+                fallbackAudio = basePicked.audioModel
+            )
+            return@withContext Result.success(
+                basePicked.copy(
+                    textModel = textPicked.textModel,
+                    matchedFromServer = basePicked.matchedFromServer || textPicked.matchedFromServer
+                )
+            )
+        }
+
+        Result.success(basePicked)
+    }
+
+    suspend fun fetchAvailableModels(baseUrl: String, apiKey: String): Result<List<String>> =
+        withContext(Dispatchers.IO) {
+            val cleanBase = baseUrl.trim().trimEnd('/')
+            val key = apiKey.trim()
+            if (key.isBlank()) return@withContext Result.failure(IllegalArgumentException("请先填写 API Key"))
+            try {
+                val req = Request.Builder()
+                    .url("$cleanBase/models")
+                    .addHeader("Authorization", "Bearer $key")
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        return@withContext Result.failure(IllegalStateException("拉取失败（HTTP ${resp.code}）"))
+                    }
+                    val ids = ModelListParser.parseModelIds(body)
+                    if (ids.isEmpty()) Result.failure(IllegalStateException("未返回可用模型列表"))
+                    else Result.success(ids)
+                }
+            } catch (e: Exception) {
+                Result.failure(IllegalStateException("网络异常：${e.message}"))
+            }
+        }
+
+    suspend fun analyzeSpokenAudio(
+        settings: AppSettings,
+        wavFile: File,
+        transcriptFallback: List<ChatTurn>
+    ): Result<List<SpeakingReviewCard>> = withContext(Dispatchers.IO) {
+        if (!settings.audioModel.contains("omni", ignoreCase = true) || !wavFile.exists() || settings.apiKey.isBlank()) {
+            return@withContext generateSpeakingReview(settings, transcriptFallback)
+        }
+        val b64 = Base64.encodeToString(wavFile.readBytes(), Base64.NO_WRAP)
+        val dataUrl = "data:;base64,$b64"
+        val prompt = """
+            Listen carefully to this English learner's actual voice recording.
+            Evaluate pronunciation, word stress, linking/reductions, pauses, and grammar/naturalness.
+            Return ONLY a valid JSON array (no markdown fences) of 1 to 3 coaching cards:
+            [
+              {
+                "original": "what you heard them say",
+                "issue_zh": "指出发音/连读/重音或语法上的核心问题",
+                "natural_daily": "a natural everyday way a native speaker would say it",
+                "natural_advanced": "a slightly more polished alternative",
+                "tip_zh": "一条具体的口腔/连读或重音改进建议"
+              }
+            ]
+        """.trimIndent()
+        val bodyJson = buildJsonObject {
+            put("model", settings.audioModel)
+            put("messages", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", "user")
+                    put("content", buildJsonArray {
+                        add(buildJsonObject {
+                            put("type", "input_audio")
+                            put("input_audio", buildJsonObject {
+                                put("data", dataUrl)
+                                put("format", "wav")
+                            })
+                        })
+                        add(buildJsonObject {
+                            put("type", "text")
+                            put("text", prompt)
+                        })
+                    })
+                })
+            })
+        }.toString()
+        val res = executeChatCompletion(settings.baseUrl.trimEnd('/'), settings.apiKey.trim(), bodyJson, settings.audioModel, "OMNI_AUDIO")
+        res.fold(
+            onSuccess = { raw ->
+                val parsed = VisionResponseParser.parseSpeakingReviewJson(raw)
+                if (parsed.isEmpty()) generateSpeakingReview(settings, transcriptFallback)
+                else Result.success(parsed)
+            },
+            onFailure = {
+                generateSpeakingReview(settings, transcriptFallback)
+            }
+        )
+    }
+
+    suspend fun generatePodcastScript(
+        settings: AppSettings,
+        topic: String,
+        targetWords: List<String>,
+        avoidTopics: List<String> = emptyList()
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val baseUrl = settings.effectiveTextBaseUrl().trimEnd('/')
+        val key = settings.effectiveTextApiKey()
+        if (key.isBlank()) return@withContext Result.failure(IllegalStateException("尚未配置文本 API Key"))
+        val wordsBlock = if (targetWords.isEmpty()) "everyday connected speech phrases" else targetWords.joinToString(", ")
+        val avoidBlock = if (avoidTopics.isEmpty()) "" else "\nAVOID repeating these recently covered episode titles/angles: ${avoidTopics.joinToString(" | ")}. Pick a fresh, specific everyday story or angle!\n"
+        val prompt = """
+            Write a warm, natural 2-host English mini-podcast episode (~1.5 minutes when spoken) about: "$topic".
+            Naturally weave in these vocabulary items/phrases from the learner's real life: $wordsBlock.$avoidBlock
+            Return ONLY a valid JSON array (no markdown fences) of 8 to 10 short conversational turns:
+            [
+              {"speaker":"A","en":"short natural spoken sentence","zh":"简洁自然中文"},
+              {"speaker":"B","en":"reply sentence","zh":"简洁自然中文"}
+            ]
+        """.trimIndent()
+        val bodyJson = buildJsonObject {
+            put("model", settings.textModel)
+            put("temperature", 0.8)
+            put("messages", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", "user")
+                    put("content", prompt)
+                })
+            })
+        }.toString()
+        executeChatCompletion(baseUrl, key, bodyJson, settings.textModel, "PODCAST")
+    }
+
+    suspend fun translateSentence(settings: AppSettings, english: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            val baseUrl = settings.effectiveTextBaseUrl().trimEnd('/')
+            val key = settings.effectiveTextApiKey()
+            if (key.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("尚未配置 API Key"))
+            }
+            val bodyJson = buildJsonObject {
+                put("model", settings.textModel)
+                put("temperature", 0.1)
+                put("max_tokens", 80)
+                put("messages", buildJsonArray {
+                    add(buildJsonObject {
+                        put("role", "system")
+                        put("content", "Translate the English subtitle line into natural concise Simplified Chinese. Output ONLY the Chinese translation, no quotes or notes.")
+                    })
+                    add(buildJsonObject {
+                        put("role", "user")
+                        put("content", english)
+                    })
+                })
+            }.toString()
+            executeChatCompletion(baseUrl, key, bodyJson, settings.textModel, "TRANSLATE")
+                .map { it.trim().trim('"', '“', '”') }
+        }
+
+    private suspend fun executeChatCompletion(
+        baseUrl: String,
+        apiKey: String,
+        bodyJson: String,
+        modelName: String,
+        callType: String
+    ): Result<String> {
+        return try {
+            val req = Request.Builder()
+                .url("$baseUrl/chat/completions")
+                .addHeader("Authorization", "Bearer $apiKey")
+                .addHeader("Content-Type", "application/json")
+                .post(bodyJson.toRequestBody(mediaType))
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                val respStr = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val hint = when (resp.code) {
+                        401 -> "API Key 无效或地域不匹配（401）"
+                        404 -> "模型暂不可用（404）· 请在设置点「保存并自动匹配」"
+                        429 -> "请求过于频繁或额度已用尽（429）"
+                        else -> "请求失败（HTTP ${resp.code}）"
+                    }
+                    return Result.failure(IllegalStateException("$hint\n${respStr.take(180)}"))
+                }
+                val root = json.parseToJsonElement(respStr).jsonObject
+                val content = root["choices"]
+                    ?.jsonArray
+                    ?.firstOrNull()
+                    ?.jsonObject
+                    ?.get("message")
+                    ?.jsonObject
+                    ?.get("content")
+                    ?.jsonPrimitive
+                    ?.contentOrNull
+                    .orEmpty()
+
+                val usage = root["usage"]?.jsonObject
+                val inTok = usage?.get("prompt_tokens")?.jsonPrimitive?.intOrNull ?: 0
+                val outTok = usage?.get("completion_tokens")?.jsonPrimitive?.intOrNull ?: 0
+                val estFen = ApiCostEstimator.estimateFen(modelName, inTok, outTok)
+                dao.insertUsage(
+                    ApiUsageEntity(
+                        monthKey = YearMonth.now().toString(),
+                        modelName = modelName,
+                        callType = callType,
+                        inputTokens = inTok,
+                        outputTokens = outTok,
+                        estimatedFen = estFen
+                    )
+                )
+                Result.success(content)
+            }
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("网络异常：${e.message ?: "请检查网络或 Base URL"}"))
+        }
+    }
+}

@@ -1,0 +1,31 @@
+# Gradle / Android build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+releases/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local machine configuration & signing
+local.properties
+*.keystore
+*.jks
+
+# Packaged binaries
+*.apk
+*.aab
+
+# IDE & OS metadata
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+*.log
+
+# Large offline binary models & AAR (bundled inside GitHub Release APK)
+# See README.md for official download links to rebuild from source
+app/src/main/assets/kokoro-multi/
+app/src/main/assets/asr-en/
+app/libs/*.aar

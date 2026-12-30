@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 柔和淡蓝底叠影 -->
+    <path
+        android:pathData="M34.9,51.0 C48.1,60.9 59.3,70.2 73.1,59.6"
+        android:strokeWidth="11.5"
+        android:strokeColor="#242B5CE6"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- 下层饱满流线丝带：晨雾钴蓝渐层（严格处于 72x72 可见安全区 [34.9..73.1]） -->
+    <path
+        android:pathData="M34.9,49.2 C48.1,59.1 59.3,68.4 73.1,57.8"
+        android:strokeWidth="9.6"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="34.9"
+                android:startY="49.2"
+                android:endX="73.1"
+                android:endY="57.8">
+                <item android:color="#6B9AF2" android:offset="0.0" />
+                <item android:color="#2B5CE6" android:offset="0.52" />
+                <item android:color="#4C7CF0" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 交织处柔和过渡蓝影 -->
+    <path
+        android:pathData="M41.5,54.5 C45.4,57.2 49.4,59.8 53.3,61.1"
+        android:strokeWidth="10.8"
+        android:strokeColor="#2E1E3A8A"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- 上层主丝带淡蓝扩散底晕 -->
+    <path
+        android:pathData="M34.9,63.8 C42.1,47.3 55.3,49.9 73.1,40.7"
+        android:strokeWidth="12.2"
+        android:strokeColor="#1F2B5CE6"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- 上层主丝带：冰白液态玻璃质感 -->
+    <path
+        android:pathData="M34.9,63.8 C42.1,47.3 55.3,49.9 73.1,40.7"
+        android:strokeWidth="9.9"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="34.9"
+                android:startY="63.8"
+                android:endX="73.1"
+                android:endY="40.7">
+                <item android:color="#FFFFFF" android:offset="0.0" />
+                <item android:color="#EEF4FF" android:offset="0.58" />
+                <item android:color="#D7E5FC" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 顶部清亮高光脊线 -->
+    <path
+        android:pathData="M34.9,63.8 C42.1,47.3 55.3,49.9 73.1,40.7"
+        android:strokeWidth="1.6"
+        android:strokeColor="#B8FFFFFF"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+</vector>

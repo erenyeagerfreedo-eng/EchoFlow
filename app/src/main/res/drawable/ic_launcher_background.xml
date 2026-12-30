@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 首页同源清透晨雾画布底色 -->
+    <path
+        android:pathData="M0,0h108v108h-108z"
+        android:fillColor="#F5F6FA" />
+
+    <!-- 左上柔晴蓝径向光晕 -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="26"
+                android:centerY="24"
+                android:gradientRadius="73">
+                <item android:color="#F293BEFF" android:offset="0.0" />
+                <item android:color="#73DCE8FF" android:offset="0.55" />
+                <item android:color="#00F5F6FA" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 右上暖晨桃径向光晕 -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="91"
+                android:centerY="28"
+                android:gradientRadius="69">
+                <item android:color="#E0FED7B4" android:offset="0.0" />
+                <item android:color="#61FFECD8" android:offset="0.55" />
+                <item android:color="#00F5F6FA" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 中下冰雾蓝径向光晕 -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="58"
+                android:centerY="93"
+                android:gradientRadius="71">
+                <item android:color="#B8C4D4FF" android:offset="0.0" />
+                <item android:color="#00F5F6FA" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

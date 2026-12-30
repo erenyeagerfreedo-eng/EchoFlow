@@ -1,0 +1,82 @@
+# EchoFlow
+
+> 高审美的个人 Android 原生英语随身听与口语助手。
+>
+> A serene, craft-focused Android (API 29+) English listening & speaking companion with dual Aurora/Editorial home styles, offline bilingual Kokoro neural TTS, real-time dual-language captions, precision photo vocabulary pinning, and earphone-driven "Sandwich Rescue" listening.
+
+---
+
+## 直接下载安装（推荐）
+
+无需自己编译，前往 [GitHub Releases](https://github.com/erenyeagerfreedo-eng/EchoFlow/releases) 下载最新 **`EchoFlow-v1.8.1.apk`**（约 313 MB）：
+
+- **开箱即用**：安装包已完整内置离线英文语音识别（`Zipformer-EN 20M int8`）与中英双语 53 音色神经语音包（`kokoro-int8-multi-lang-v1_0`）。
+- **零成本离线功能**：母语播客随身听、耳机三明治精听、系统音/外界音实时双语字幕、中英离线发音全部**不需要任何 API Key** 即可免费使用。
+- **按需接入 AI**：仅「实景拍照识物」「口语老友对话」「生成双人 AI 播客」需要填写你自己的 OpenAI 兼容 API Key（推荐阿里云百炼，支持粘贴 Key 一键自动匹配视觉/文本/听音模型）。
+
+---
+
+## 核心功能亮点
+
+1. **双首页风格自由切换 + 圆形扩散主题切换**
+   - 设置页一键切换 **沉浸光晕融合流（`AURORA`，默认）** 与 **静谧杂志纸感流（`EDITORIAL`）**，浅白 / 深黑 `2×2` 全联动（状态栏穿透、底部浮动 Dock、弹窗底色同步变化）。
+   - 右上角月亮/太阳按钮触发基于 GPU 离屏录制的 **Circular Reveal 圆形扩散动效**，丝滑揭开新主题真实画面。
+   - 配套设计规范已单独沉淀开源：[ambient-editorial-ui](https://github.com/erenyeagerfreedo-eng/ambient-editorial-ui)。
+
+2. **随身听 · 杂志架 & 耳机三明治精听**
+   - 日常 / 新闻 / 脱口秀 / 科技职场 / 故事科普多分类 RSS 播客，配 3 套真实刊物排版封面与 3D 景深轮播。
+   - 点击即听未听新期、自动连播队列、**300 MB 缓存硬上限自动清理**（只清已听/最旧缓存音频，永不触碰照片/词库/统计）。
+   - 锁屏与蓝牙耳机控制：**下一曲触发「三明治救场」**（`0.75x` 慢速重听 → 离线中文神经语音翻译播报 → `1.0x` 原速复听），同时自动标星存句。
+
+3. **实景拍照精准锚点识词**
+   - CameraX 全屏取景 + 双指/按钮变焦，拍完原地扫描流光动画（无转圈遮挡）。
+   - 采用显式 `{"point": {"x", "y"}}` 坐标协议彻底消除不同视觉模型（Qwen-VL / Gemini）X/Y 轴颠倒问题；防重叠停靠算法 + 编号靶点 + 双层高对比引导线 + 选中聚焦淡出，点击即离线秒读音标与中文。
+
+4. **口语老友 & 实时双语字幕**
+   - 支持中英夹杂救场对话、多角色人设与长短期个性化记忆。
+   - 系统内录 / 麦克风实时流式双语字幕悬浮窗，支持 **一键复制全部文本**。
+
+5. **全历史统计 & FSRS 复盘**
+   - 诚实计时（仅真实播放推进累计），首页直显今日与累计总听懂时长，点击弹出 8 周热力图。
+   - 所有保存的表达、音频、抓句、照片与记忆均支持**长按删除**。
+
+---
+
+## 隐私与安全
+
+- **无云端账号、无广告、无数据上报**：所有词库、照片、对话记忆、统计热力图均仅保存在手机本地 Room / DataStore。
+- API Key 仅存储在你的本机设备上，直连你配置的模型服务商。
+
+---
+
+## 从源码编译
+
+由于 GitHub 单文件限制为 100 MB，仓库源码未提交超大离线模型二进制与 AAR；如需自行编译，请从官方 [`k2-fsa/sherpa-onnx`](https://github.com/k2-fsa/sherpa-onnx/releases) 获取并放置到以下路径：
+
+```text
+app/libs/sherpa-onnx-1.12.1.aar
+app/src/main/assets/asr-en/                 # sherpa-onnx-streaming-zipformer-en-20M-2023-02-17 (int8)
+app/src/main/assets/kokoro-multi/           # kokoro-int8-multi-lang-v1_0
+```
+
+然后打开 Android Studio 或使用 Gradle 执行：
+
+```bash
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+```
+
+Windows 中文路径环境下可直接使用仓库根目录的 `build-apk.ps1`（自动挂载临时 ASCII 虚拟盘完成编译与单测）。
+
+---
+
+## 技术栈
+
+- **UI**: Kotlin · Jetpack Compose · Material 3 · Edge-to-Edge · GPU `rememberGraphicsLayer` Circular Reveal
+- **Persistence**: Room · DataStore Preferences · File Cache Hygiene Manager
+- **Audio & Offline AI**: `sherpa-onnx` (`Zipformer-EN 20M int8` + `kokoro-int8-multi-lang-v1_0`) · ML Kit Translate · MediaSession Foreground Service
+- **Vision & Camera**: CameraX · Coil · ExifInterface · Custom `BubbleLayoutSolver`
+- **Network**: OkHttp · Kotlinx Serialization · RSS/Atom Parser
+
+## License
+
+MIT © 2026 [erenyeagerfreedo-eng](https://github.com/erenyeagerfreedo-eng)

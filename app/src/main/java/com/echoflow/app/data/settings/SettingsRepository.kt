@@ -1,0 +1,296 @@
+package com.echoflow.app.data.settings
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "echoflow_settings")
+
+enum class ApiPreset(
+    val id: String,
+    val label: String,
+    val defaultBaseUrl: String,
+    val defaultTextModel: String,
+    val defaultVisionModel: String,
+    val defaultAudioModel: String,
+    val hint: String
+) {
+    BAILIAN(
+        id = "BAILIAN",
+        label = "阿里云百炼全套",
+        defaultBaseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        defaultTextModel = "qwen-flash",
+        defaultVisionModel = "qwen-vl-plus",
+        defaultAudioModel = "qwen-omni-turbo",
+        hint = "一个 Key 通吃文本、识图与听音分析（推荐）"
+    ),
+    HYBRID_DS(
+        id = "HYBRID_DS",
+        label = "DeepSeek + 百炼混搭",
+        defaultBaseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        defaultTextModel = "deepseek-chat",
+        defaultVisionModel = "qwen-vl-plus",
+        defaultAudioModel = "qwen-omni-turbo",
+        hint = "对话与复盘走 DeepSeek，识图与听音走百炼"
+    ),
+    GEMINI(
+        id = "GEMINI",
+        label = "Gemini 兼容接口",
+        defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+        defaultTextModel = "gemini-2.5-flash",
+        defaultVisionModel = "gemini-2.5-flash",
+        defaultAudioModel = "gemini-2.5-flash",
+        hint = "适合手机常驻海外网络环境"
+    ),
+    CUSTOM(
+        id = "CUSTOM",
+        label = "自定义兼容",
+        defaultBaseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        defaultTextModel = "qwen-flash",
+        defaultVisionModel = "qwen-vl-plus",
+        defaultAudioModel = "qwen-omni-turbo",
+        hint = "支持任意 OpenAI 兼容接口"
+    )
+}
+
+enum class BuddyPersona(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val promptTrait: String
+) {
+    CAFE_FRIEND(
+        id = "CAFE_FRIEND",
+        title = "美式老友",
+        subtitle = "轻松幽默 · 像咖啡馆闲聊",
+        promptTrait = "You are Sam, a warm, upbeat American friend chatting casually over coffee. Use natural contractions and relaxed everyday phrasing."
+    ),
+    UK_RADIO(
+        id = "UK_RADIO",
+        title = "英伦主播",
+        subtitle = "温柔清晰 · 略带冷幽默",
+        promptTrait = "You are Clara, a calm British late-night radio host with gentle warmth and subtle dry humor. Keep sentences crisp and expressive."
+    ),
+    TECH_GEEK(
+        id = "TECH_GEEK",
+        title = "极客搭子",
+        subtitle = "干脆直接 · 偏职场与日常效率",
+        promptTrait = "You are Leo, a sharp, curious product designer and friend. Keep chats practical, encouraging, and naturally modern."
+    )
+}
+
+enum class HomeStyle(val id: String, val label: String) {
+    AURORA("AURORA", "光晕融合"),
+    EDITORIAL("EDITORIAL", "杂志纸感");
+
+    companion object {
+        fun fromId(id: String): HomeStyle = entries.firstOrNull { it.id == id } ?: AURORA
+    }
+}
+
+data class AppSettings(
+    val apiPreset: String = ApiPreset.BAILIAN.id,
+    val baseUrl: String = ApiPreset.BAILIAN.defaultBaseUrl,
+    val apiKey: String = "",
+    val textBaseUrl: String = "",
+    val textApiKey: String = "",
+    val textModel: String = ApiPreset.BAILIAN.defaultTextModel,
+    val visionModel: String = ApiPreset.BAILIAN.defaultVisionModel,
+    val audioModel: String = ApiPreset.BAILIAN.defaultAudioModel,
+    val autoReadPhotoWords: Boolean = true,
+    val ttsSpeed: Float = 1.0f,
+    val dailyGoalMinutes: Int = 10,
+    val themeMode: String = "SYSTEM", // SYSTEM, LIGHT, DARK
+    val homeStyle: String = HomeStyle.AURORA.id, // AURORA, EDITORIAL
+    val buddyPersona: String = BuddyPersona.CAFE_FRIEND.id,
+    val captionTranslateMode: String = "OFFLINE_FIRST", // OFFLINE_FIRST, CLOUD_AI
+    val voiceId: Int = 2, // KokoroVoice.BELLA in multi-lang v1.0
+    val chineseVoiceId: Int = 47, // KokoroChineseVoice.XIAOXIAO
+    val podcastHostAId: Int = 2, // Bella (US female)
+    val podcastHostBId: Int = 26, // George (UK male)
+    val podcastTopic: String = "科技与日常",
+    val hasSeenApiOnboarding: Boolean = false,
+    val playedEpisodeUrls: Set<String> = emptySet()
+) {
+    fun effectiveTextBaseUrl(): String =
+        if (apiPreset == ApiPreset.HYBRID_DS.id && textBaseUrl.isNotBlank()) textBaseUrl.trim() else baseUrl.trim()
+
+    fun effectiveTextApiKey(): String =
+        if (apiPreset == ApiPreset.HYBRID_DS.id && textApiKey.isNotBlank()) textApiKey.trim() else apiKey.trim()
+
+    fun hasVisionKey(): Boolean = apiKey.isNotBlank()
+    fun hasTextKey(): Boolean = effectiveTextApiKey().isNotBlank()
+}
+
+class SettingsRepository(private val context: Context) {
+    private object Keys {
+        val API_PRESET = stringPreferencesKey("api_preset")
+        val BASE_URL = stringPreferencesKey("base_url")
+        val API_KEY = stringPreferencesKey("api_key")
+        val TEXT_BASE_URL = stringPreferencesKey("text_base_url")
+        val TEXT_API_KEY = stringPreferencesKey("text_api_key")
+        val TEXT_MODEL = stringPreferencesKey("text_model")
+        val VISION_MODEL = stringPreferencesKey("vision_model")
+        val AUDIO_MODEL = stringPreferencesKey("audio_model")
+        val AUTO_READ_PHOTO = booleanPreferencesKey("auto_read_photo")
+        val TTS_SPEED = floatPreferencesKey("tts_speed")
+        val DAILY_GOAL_MIN = intPreferencesKey("daily_goal_min")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val HOME_STYLE = stringPreferencesKey("home_style")
+        val BUDDY_PERSONA = stringPreferencesKey("buddy_persona")
+        val CAPTION_TRANSLATE_MODE = stringPreferencesKey("caption_translate_mode")
+        val VOICE_ID = intPreferencesKey("voice_id")
+        val CHINESE_VOICE_ID = intPreferencesKey("chinese_voice_id")
+        val PODCAST_HOST_A = intPreferencesKey("podcast_host_a")
+        val PODCAST_HOST_B = intPreferencesKey("podcast_host_b")
+        val PODCAST_TOPIC = stringPreferencesKey("podcast_topic")
+        val HAS_SEEN_API_ONBOARDING = booleanPreferencesKey("has_seen_api_onboarding")
+        val PLAYED_EPISODE_URLS = stringSetPreferencesKey("played_episode_urls")
+    }
+
+    val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+        AppSettings(
+            apiPreset = prefs[Keys.API_PRESET] ?: ApiPreset.BAILIAN.id,
+            baseUrl = prefs[Keys.BASE_URL] ?: ApiPreset.BAILIAN.defaultBaseUrl,
+            apiKey = prefs[Keys.API_KEY] ?: "",
+            textBaseUrl = prefs[Keys.TEXT_BASE_URL] ?: "",
+            textApiKey = prefs[Keys.TEXT_API_KEY] ?: "",
+            textModel = prefs[Keys.TEXT_MODEL] ?: ApiPreset.BAILIAN.defaultTextModel,
+            visionModel = prefs[Keys.VISION_MODEL] ?: ApiPreset.BAILIAN.defaultVisionModel,
+            audioModel = prefs[Keys.AUDIO_MODEL] ?: ApiPreset.BAILIAN.defaultAudioModel,
+            autoReadPhotoWords = prefs[Keys.AUTO_READ_PHOTO] ?: true,
+            ttsSpeed = prefs[Keys.TTS_SPEED] ?: 1.0f,
+            dailyGoalMinutes = prefs[Keys.DAILY_GOAL_MIN] ?: 10,
+            themeMode = prefs[Keys.THEME_MODE] ?: "SYSTEM",
+            homeStyle = prefs[Keys.HOME_STYLE] ?: HomeStyle.AURORA.id,
+            buddyPersona = prefs[Keys.BUDDY_PERSONA] ?: BuddyPersona.CAFE_FRIEND.id,
+            captionTranslateMode = prefs[Keys.CAPTION_TRANSLATE_MODE] ?: "OFFLINE_FIRST",
+            voiceId = prefs[Keys.VOICE_ID] ?: 2,
+            chineseVoiceId = prefs[Keys.CHINESE_VOICE_ID] ?: 47,
+            podcastHostAId = prefs[Keys.PODCAST_HOST_A] ?: 2,
+            podcastHostBId = prefs[Keys.PODCAST_HOST_B] ?: 26,
+            podcastTopic = prefs[Keys.PODCAST_TOPIC] ?: "科技与日常",
+            hasSeenApiOnboarding = prefs[Keys.HAS_SEEN_API_ONBOARDING] ?: false,
+            playedEpisodeUrls = prefs[Keys.PLAYED_EPISODE_URLS] ?: emptySet()
+        )
+    }
+
+    suspend fun applyPreset(preset: ApiPreset) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.API_PRESET] = preset.id
+            prefs[Keys.BASE_URL] = preset.defaultBaseUrl
+            prefs[Keys.TEXT_MODEL] = preset.defaultTextModel
+            prefs[Keys.VISION_MODEL] = preset.defaultVisionModel
+            prefs[Keys.AUDIO_MODEL] = preset.defaultAudioModel
+            if (preset == ApiPreset.HYBRID_DS && prefs[Keys.TEXT_BASE_URL].isNullOrBlank()) {
+                prefs[Keys.TEXT_BASE_URL] = "https://api.deepseek.com/v1"
+            }
+        }
+    }
+
+    suspend fun updateConnection(
+        baseUrl: String,
+        apiKey: String,
+        textBaseUrl: String,
+        textApiKey: String,
+        textModel: String,
+        visionModel: String,
+        audioModel: String
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.BASE_URL] = baseUrl.trim().trimEnd('/')
+            prefs[Keys.API_KEY] = apiKey.trim()
+            prefs[Keys.TEXT_BASE_URL] = textBaseUrl.trim().trimEnd('/')
+            prefs[Keys.TEXT_API_KEY] = textApiKey.trim()
+            prefs[Keys.TEXT_MODEL] = textModel.trim()
+            prefs[Keys.VISION_MODEL] = visionModel.trim()
+            prefs[Keys.AUDIO_MODEL] = audioModel.trim()
+        }
+    }
+
+    suspend fun setTextModel(model: String) {
+        val clean = model.trim()
+        if (clean.isNotEmpty()) {
+            context.dataStore.edit { it[Keys.TEXT_MODEL] = clean }
+        }
+    }
+
+    suspend fun setVisionModel(model: String) {
+        val clean = model.trim()
+        if (clean.isNotEmpty()) {
+            context.dataStore.edit { it[Keys.VISION_MODEL] = clean }
+        }
+    }
+
+    suspend fun setAutoReadPhotoWords(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_READ_PHOTO] = enabled }
+    }
+
+    suspend fun setTtsSpeed(speed: Float) {
+        context.dataStore.edit { it[Keys.TTS_SPEED] = speed.coerceIn(0.6f, 1.4f) }
+    }
+
+    suspend fun setDailyGoalMinutes(minutes: Int) {
+        context.dataStore.edit { it[Keys.DAILY_GOAL_MIN] = minutes.coerceIn(3, 60) }
+    }
+
+    suspend fun setThemeMode(mode: String) {
+        context.dataStore.edit { it[Keys.THEME_MODE] = mode }
+    }
+
+    suspend fun setHomeStyle(style: HomeStyle) {
+        context.dataStore.edit { it[Keys.HOME_STYLE] = style.id }
+    }
+
+    suspend fun setBuddyPersona(personaId: String) {
+        context.dataStore.edit { it[Keys.BUDDY_PERSONA] = personaId }
+    }
+
+    suspend fun setCaptionTranslateMode(mode: String) {
+        context.dataStore.edit { it[Keys.CAPTION_TRANSLATE_MODE] = mode }
+    }
+
+    suspend fun setVoiceId(sid: Int) {
+        context.dataStore.edit { it[Keys.VOICE_ID] = sid }
+    }
+
+    suspend fun setChineseVoiceId(sid: Int) {
+        context.dataStore.edit { it[Keys.CHINESE_VOICE_ID] = sid }
+    }
+
+    suspend fun markApiOnboardingSeen() {
+        context.dataStore.edit { it[Keys.HAS_SEEN_API_ONBOARDING] = true }
+    }
+
+    suspend fun markEpisodePlayed(key: String) {
+        val clean = key.trim()
+        if (clean.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.PLAYED_EPISODE_URLS]?.toMutableList() ?: mutableListOf()
+            current.remove(clean)
+            current.add(clean)
+            val trimmed = if (current.size > 300) current.takeLast(300) else current
+            prefs[Keys.PLAYED_EPISODE_URLS] = trimmed.toSet()
+        }
+    }
+
+    suspend fun setPodcastHosts(hostA: Int, hostB: Int) {
+        context.dataStore.edit {
+            it[Keys.PODCAST_HOST_A] = hostA
+            it[Keys.PODCAST_HOST_B] = hostB
+        }
+    }
+
+    suspend fun setPodcastTopic(topic: String) {
+        context.dataStore.edit { it[Keys.PODCAST_TOPIC] = topic.trim().ifBlank { "科技与日常" } }
+    }
+}
