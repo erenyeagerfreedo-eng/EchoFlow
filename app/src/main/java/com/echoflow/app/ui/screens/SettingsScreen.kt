@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.echoflow.app.BuildConfig
 import com.echoflow.app.data.audio.ChineseVoiceSpeaker
 import com.echoflow.app.data.audio.EdgeChineseVoice
 import com.echoflow.app.data.audio.EdgeTtsClient
@@ -63,6 +64,8 @@ import com.echoflow.app.data.settings.AppSettings
 import com.echoflow.app.data.settings.ChineseTtsEngine
 import com.echoflow.app.data.settings.ListeningLevel
 import com.echoflow.app.data.settings.SettingsRepository
+import com.echoflow.app.data.update.AppUpdateManager
+import com.echoflow.app.data.update.UpdateInfo
 import com.echoflow.app.ui.components.AppleInsetTextFieldRow
 import com.echoflow.app.ui.components.AppleSegmentedControl
 import com.echoflow.app.ui.components.BloomingToggle
@@ -80,6 +83,7 @@ fun SettingsScreen(
     settingsRepo: SettingsRepository,
     apiClient: AiApiClient,
     tts: TtsSpeaker,
+    onFoundUpdate: (UpdateInfo) -> Unit,
     onBack: () -> Unit,
     onShowToast: (String) -> Unit
 ) {
@@ -589,6 +593,84 @@ fun SettingsScreen(
                             Text("清理", color = colors.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                         }
                     }
+                }
+            }
+
+            // About & Self-Update
+            UpdateCheckSection(
+                settingsRepo = settingsRepo,
+                onFoundUpdate = onFoundUpdate,
+                onShowToast = onShowToast
+            )
+        }
+    }
+}
+
+@Composable
+private fun UpdateCheckSection(
+    settingsRepo: SettingsRepository,
+    onFoundUpdate: (UpdateInfo) -> Unit,
+    onShowToast: (String) -> Unit
+) {
+    val colors = EchoTheme.colors
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+
+    InsetGroupedSection(header = "ABOUT") {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = !checking) {
+                    scope.launch {
+                        checking = true
+                        try {
+                            settingsRepo.setLastUpdateCheckMs(System.currentTimeMillis())
+                            AppUpdateManager.checkForUpdate(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+                                .onSuccess { info ->
+                                    if (info != null) {
+                                        settingsRepo.setIgnoredUpdateVersion("")
+                                        onFoundUpdate(info)
+                                    } else {
+                                        onShowToast("当前已是最新版本（v${BuildConfig.VERSION_NAME}）")
+                                    }
+                                }
+                                .onFailure {
+                                    onShowToast("检查更新失败，请稍后重试")
+                                }
+                        } finally {
+                            checking = false
+                        }
+                    }
+                }
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("检查更新", color = colors.ink, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = "当前版本 v${BuildConfig.VERSION_NAME}",
+                    color = colors.muted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 36.dp)
+                    .clip(CircleShape)
+                    .background(colors.surfaceSubtle)
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (checking) {
+                    CircularProgressIndicator(
+                        color = colors.cobalt,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    Text("检查", color = colors.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -146,7 +147,9 @@ data class AppSettings(
     val podcastHostBId: Int = 26, // George (UK male)
     val podcastTopic: String = "科技与日常",
     val hasSeenApiOnboarding: Boolean = false,
-    val playedEpisodeUrls: Set<String> = emptySet()
+    val playedEpisodeUrls: Set<String> = emptySet(),
+    val ignoredUpdateVersion: String = "",
+    val lastUpdateCheckMs: Long = 0L
 ) {
     fun effectiveTextBaseUrl(): String =
         if (apiPreset == ApiPreset.HYBRID_DS.id && textBaseUrl.isNotBlank()) textBaseUrl.trim() else baseUrl.trim()
@@ -189,6 +192,8 @@ class SettingsRepository(private val context: Context) {
         val PODCAST_TOPIC = stringPreferencesKey("podcast_topic")
         val HAS_SEEN_API_ONBOARDING = booleanPreferencesKey("has_seen_api_onboarding")
         val PLAYED_EPISODE_URLS = stringSetPreferencesKey("played_episode_urls")
+        val IGNORED_UPDATE_VERSION = stringPreferencesKey("ignored_update_version")
+        val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -221,7 +226,9 @@ class SettingsRepository(private val context: Context) {
             podcastHostBId = prefs[Keys.PODCAST_HOST_B] ?: 26,
             podcastTopic = prefs[Keys.PODCAST_TOPIC] ?: "科技与日常",
             hasSeenApiOnboarding = prefs[Keys.HAS_SEEN_API_ONBOARDING] ?: false,
-            playedEpisodeUrls = prefs[Keys.PLAYED_EPISODE_URLS] ?: emptySet()
+            playedEpisodeUrls = prefs[Keys.PLAYED_EPISODE_URLS] ?: emptySet(),
+            ignoredUpdateVersion = prefs[Keys.IGNORED_UPDATE_VERSION] ?: "",
+            lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L
         )
     }
 
@@ -367,5 +374,13 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setPodcastTopic(topic: String) {
         context.dataStore.edit { it[Keys.PODCAST_TOPIC] = topic.trim().ifBlank { "科技与日常" } }
+    }
+
+    suspend fun setIgnoredUpdateVersion(version: String) {
+        context.dataStore.edit { it[Keys.IGNORED_UPDATE_VERSION] = version.trim() }
+    }
+
+    suspend fun setLastUpdateCheckMs(ms: Long) {
+        context.dataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = ms }
     }
 }

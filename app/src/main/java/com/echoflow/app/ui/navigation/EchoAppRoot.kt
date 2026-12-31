@@ -99,10 +99,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import kotlin.math.hypot
+import com.echoflow.app.BuildConfig
 import com.echoflow.app.EchoApplication
 import com.echoflow.app.MainActivity
 import com.echoflow.app.data.caption.LiveCaptionBus
+import com.echoflow.app.data.update.AppUpdateManager
+import com.echoflow.app.data.update.UpdateInfo
 import com.echoflow.app.service.EchoPlaybackBus
+import com.echoflow.app.ui.components.AppUpdateDialog
 import com.echoflow.app.ui.components.GlobalMiniPlayerOverlay
 import com.echoflow.app.data.local.AudioEntryEntity
 import com.echoflow.app.data.local.LifetimeStats
@@ -178,14 +182,32 @@ fun EchoAppRoot(
     }
 
     var showFirstRunApiPrompt by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+    var didAutoCheckUpdate by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         app.tts.prewarm()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            AppUpdateManager.cleanupOldApks(app, BuildConfig.VERSION_NAME)
+        }
     }
     LaunchedEffect(settingsLoaded) {
         val loaded = settingsLoaded ?: return@LaunchedEffect
         if (!loaded.hasSeenApiOnboarding && !loaded.hasTextKey()) {
             showFirstRunApiPrompt = true
+        }
+        if (!didAutoCheckUpdate) {
+            didAutoCheckUpdate = true
+            val now = System.currentTimeMillis()
+            if (now - loaded.lastUpdateCheckMs >= AppUpdateManager.AUTO_CHECK_INTERVAL_MS) {
+                app.settings.setLastUpdateCheckMs(now)
+                AppUpdateManager.checkForUpdate(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+                    .onSuccess { info ->
+                        if (info != null && info.versionName != loaded.ignoredUpdateVersion) {
+                            availableUpdate = info
+                        }
+                    }
+            }
         }
     }
     LaunchedEffect(settings.ttsSpeed, settings.voiceId) {
@@ -390,6 +412,19 @@ fun EchoAppRoot(
                         Text("先逛逛（不再提示）", color = colors.muted)
                     }
                 }
+            )
+        }
+
+        val pendingUpdate = availableUpdate
+        if (pendingUpdate != null && crashLog == null && !showFirstRunApiPrompt) {
+            AppUpdateDialog(
+                info = pendingUpdate,
+                onDismiss = { availableUpdate = null },
+                onIgnoreVersion = { ver ->
+                    scope.launch { app.settings.setIgnoredUpdateVersion(ver) }
+                    availableUpdate = null
+                },
+                onShowToast = showToast
             )
         }
 
@@ -607,6 +642,7 @@ fun EchoAppRoot(
                             settingsRepo = app.settings,
                             apiClient = app.apiClient,
                             tts = app.tts,
+                            onFoundUpdate = { availableUpdate = it },
                             onBack = { overlayRoute = OverlayRoute.None },
                             onShowToast = showToast
                         )

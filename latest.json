@@ -1,0 +1,13 @@
+{
+  "versionName": "2.1.1",
+  "versionCode": 30,
+  "title": "EchoFlow v2.1.1",
+  "notes": "- 新增零成本应用内检查更新（启动静默检查 / 设置页手动检查）\n- 支持国内镜像热切换、流式进度条下载与 PK 包头校验\n- 覆盖安装完整保留本地词库、统计、API Key 与设置\n- 启动自动清理 cacheDir/updates/ 旧安装包与残留分片",
+  "apkUrl": "https://github.com/erenyeagerfreedo-eng/EchoFlow/releases/download/v2.1.1/EchoFlow-v2.1.1.apk",
+  "sizeBytes": 329275904,
+  "mirrorPrefixes": [
+    "https://gh.catmak.name/",
+    "https://ghproxy.net/"
+  ],
+  "publishedAt": "2026-12-31T12:56:00Z"
+}
