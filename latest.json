@@ -1,10 +1,10 @@
 {
-  "versionName": "2.2.4",
-  "versionCode": 35,
-  "title": "EchoFlow v2.2.4",
-  "notes": "- MultiTTS 改为轻量串行 speak() 直调 + 预合成一次失败即熔断，绝不再白等 8s 或锁死线程\n- 离线播客改短句节奏（0.45s 停顿即断 / 5.5s 上限）+ AI 精简口语中文（≤ 18 字）\n- 悬浮播放器删去标题下重复中文，改为完整单句卡片（零截断）\n- 新增网易云 / Apple Music 风整屏大字双语滚动字幕页（点字幕卡直接展开）\n- 设置页外部引擎按钮改为动态显示当前所选引擎名",
-  "apkUrl": "https://github.com/erenyeagerfreedo-eng/EchoFlow/releases/download/v2.2.4/EchoFlow-v2.2.4.apk",
-  "sizeBytes": 115225915,
+  "versionName": "2.2.5",
+  "versionCode": 36,
+  "title": "EchoFlow v2.2.5",
+  "notes": "- 全板块单句精细切分（0.35s 停顿 / 3.2s 微停顿断句 / 4.5s 硬上限 + 4.2s 合并上限）并自动把多句段按中英一一对应二次拆分、吸附静音谷底\n- 恢复 100% 完整准确的中文翻译，取消 18 字精简意译限制\n- 修复悬浮波形进度条与全屏字幕进度条拖动不改变音频的问题（实时预览、松手精准跳转，并立即打断正在播报的伴读防拉回）\n- 检查更新改为多实时源并发查询并取版本号最高者，彻底解决代理缓存 4 小时误报已是最新版的问题",
+  "apkUrl": "https://github.com/erenyeagerfreedo-eng/EchoFlow/releases/download/v2.2.5/EchoFlow-v2.2.5.apk",
+  "sizeBytes": 115242299,
   "mirrorPrefixes": [
     "https://gh.catmak.name/",
     "https://ghproxy.net/"
@@ -13,5 +13,5 @@
     "https://gh.catmak.name/",
     "https://ghproxy.net/"
   ],
-  "publishedAt": "2026-12-31T15:09:00Z"
+  "publishedAt": "2026-12-31T15:30:27Z"
 }

@@ -110,4 +110,15 @@ class AppUpdateManagerTest {
             candidates
         )
     }
+
+    @Test
+    fun selectNewestPicksHighestVersionAcrossStaleProxyAndRealtimeSource() {
+        val stale = UpdateInfo(versionName = "2.2.4", versionCode = 35, apkUrl = "https://example.com/224.apk")
+        val fresh = UpdateInfo(versionName = "2.2.5", versionCode = 36, apkUrl = "https://example.com/225.apk")
+        val sameCodeNewer = UpdateInfo(versionName = "2.2.5", versionCode = 37, apkUrl = "https://example.com/225b.apk")
+        assertEquals(fresh, AppUpdateManager.selectNewest(listOf(stale, fresh)))
+        assertEquals(fresh, AppUpdateManager.selectNewest(listOf(fresh, stale)))
+        assertEquals(sameCodeNewer, AppUpdateManager.selectNewest(listOf(stale, fresh, sameCodeNewer)))
+        assertNull(AppUpdateManager.selectNewest(emptyList()))
+    }
 }

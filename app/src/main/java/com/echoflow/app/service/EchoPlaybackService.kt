@@ -129,6 +129,8 @@ class EchoPlaybackService : Service() {
     @Volatile
     private var cachedBytes: Long = 0L
     private var hasBilingualTranscript: Boolean = false
+    @Volatile
+    private var seekEpoch: Long = 0L
     private var lastCompanionSegIdx: Int = -1
     private val translationCache = ConcurrentHashMap<String, String>()
     private var chineseSpeaker: ChineseVoiceSpeaker? = null
@@ -651,13 +653,27 @@ class EchoPlaybackService : Service() {
         val mp = mediaPlayer ?: return
         val dur = EchoPlaybackBus.state.value.durationMs.coerceAtLeast(1000)
         val clamped = targetMs.coerceIn(0, dur)
+        seekEpoch++
+        sandwichJob?.cancel()
+        sandwichJob = null
+        companionJob?.cancel()
+        companionJob = null
+        preSynthJob?.cancel()
+        preSynthJob = null
+        chineseSpeaker?.stop()
+        runCatching { (application as? EchoApplication)?.tts?.stop() }
         try {
             mp.seekTo(clamped)
             val idx = resolveActiveSegIdx(clamped)
             lastCompanionSegIdx = segments.indexOfLast { it.endMs <= clamped }
             lastPreSynthIdx = -1
             EchoPlaybackBus.update {
-                it.copy(positionMs = clamped, activeSegIdx = idx, companionStatus = null)
+                it.copy(positionMs = clamped, activeSegIdx = idx, companionStatus = null, sandwichStatus = null)
+            }
+            if (EchoPlaybackBus.state.value.isPlaying && !runCatching { mp.isPlaying }.getOrDefault(false)) {
+                mp.start()
+                applyPlayerSpeed(mp, EchoPlaybackBus.state.value.speed)
+                startTicker()
             }
             updateSessionState()
         } catch (_: Exception) {}
@@ -965,17 +981,22 @@ class EchoPlaybackService : Service() {
                             }
                             if (pendingIdx != null) {
                                 val seg = segments[pendingIdx]
+                                val myEpoch = seekEpoch
                                 lastCompanionSegIdx = pendingIdx
                                 companionJob = serviceScope.launch {
+                                    var completedNormally = false
                                     try {
                                         try { mp.pause() } catch (_: Exception) {}
                                         EchoPlaybackBus.update { it.copy(companionStatus = seg.zh, activeSegIdx = pendingIdx) }
                                         delay(80L)
                                         speakChineseHelper(seg.zh)
                                         delay(100L)
+                                        completedNormally = true
                                     } finally {
-                                        EchoPlaybackBus.update { it.copy(companionStatus = null) }
-                                        if (EchoPlaybackBus.state.value.isPlaying && sandwichJob?.isActive != true) {
+                                        if (seekEpoch == myEpoch) {
+                                            EchoPlaybackBus.update { it.copy(companionStatus = null) }
+                                        }
+                                        if (completedNormally && seekEpoch == myEpoch && EchoPlaybackBus.state.value.isPlaying && sandwichJob?.isActive != true) {
                                             try {
                                                 // 下一句精准归位，避免硬件缓冲漂移吃掉开头单词
                                                 val nextSeg = segments.getOrNull(pendingIdx + 1)

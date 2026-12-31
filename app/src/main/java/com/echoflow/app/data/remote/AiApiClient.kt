@@ -596,13 +596,13 @@ class AiApiClient(
         val bodyJson = buildJsonObject {
             put("model", settings.textModel)
             put("temperature", 0.15)
-            put("max_tokens", (rawEnLines.size * 95 + 160).coerceIn(320, 2600))
+            put("max_tokens", (rawEnLines.size * 120 + 180).coerceIn(360, 3200))
             put("messages", buildJsonArray {
                 add(buildJsonObject {
                     put("role", "system")
                     put(
                         "content",
-                        "You receive an ordered JSON array of raw English podcast ASR segments (each ~3-6 seconds). For each segment using surrounding context: (1) fix punctuation, casing, and obvious homophone/recognition errors into clean natural English (\"en\"); (2) write a crisp, natural Simplified Chinese spoken summary/translation (\"zh\") strictly under 18 Chinese characters—drop filler words like 'you know / I mean / like' so it takes under 2 seconds to read aloud during headphone listening. Return ONLY a JSON array [{\"en\":\"...\",\"zh\":\"...\"}] of the EXACT SAME length. No markdown fences or commentary."
+                        "You receive an ordered JSON array of raw English podcast ASR segments (each ~2-4.5 seconds). For each segment using surrounding context: (1) fix punctuation, capitalization, and obvious homophone/recognition errors into clean natural English (\"en\"); (2) write a faithful, complete, accurate, natural Simplified Chinese translation (\"zh\") that preserves all meaning without omitting details or summarizing. Return ONLY a JSON array [{\"en\":\"...\",\"zh\":\"...\"}] of the EXACT SAME length. No markdown fences or commentary."
                     )
                 })
                 add(buildJsonObject {

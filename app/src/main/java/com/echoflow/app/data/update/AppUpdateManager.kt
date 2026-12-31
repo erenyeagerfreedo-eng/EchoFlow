@@ -10,9 +10,13 @@ import com.echoflow.app.BuildConfig
 import com.echoflow.app.data.audio.OfflineModelManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -97,9 +101,9 @@ object AppUpdateManager {
     )
 
     val REALTIME_MANIFEST_URLS = listOf(
-        "https://gh.catmak.name/https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/latest.json",
         "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/latest.json",
-        "https://ghproxy.net/https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/latest.json"
+        "https://ghproxy.net/https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/latest.json",
+        "https://gh.catmak.name/https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/latest.json"
     )
 
     val FALLBACK_CDN_URLS = listOf(
@@ -233,42 +237,73 @@ object AppUpdateManager {
         DEFAULT_MIRRORS
     }
 
-    suspend fun checkForUpdate(
-        currentVersionName: String,
-        currentVersionCode: Int
-    ): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
-        var lastError: Throwable? = null
+    /** 从多个源返回的结果中挑选版本号（及 versionCode）最高者，防止旧代理缓存掩盖新版 */
+    fun selectNewest(candidates: List<UpdateInfo>): UpdateInfo? {
         var best: UpdateInfo? = null
-
-        fun consider(candidate: UpdateInfo) {
+        for (candidate in candidates) {
             val cur = best
             if (cur == null || VersionComparator.isNewer(candidate.versionName, cur.versionName, candidate.versionCode, cur.versionCode)) {
                 best = candidate
             }
         }
+        return best
+    }
 
-        // 1. 优先走实时源（0 秒同步，彻底消除 jsDelivr 12h 边缘缓存延迟）
-        for (manifestUrl in REALTIME_MANIFEST_URLS) {
-            currentCoroutineContext().ensureActive()
-            val urlWithBust = "$manifestUrl?t=${System.currentTimeMillis()}"
-            fetchText(urlWithBust)
-                .onSuccess { raw -> parseLatestJson(raw)?.let(::consider) }
-                .onFailure { lastError = it }
-            if (best != null) break
+    suspend fun checkForUpdate(
+        currentVersionName: String,
+        currentVersionCode: Int
+    ): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
+        var lastError: Throwable? = null
+        val bust = System.currentTimeMillis()
+
+        // 1. 并发查询全部实时源，取版本号最高者（彻底消除单代理 4h 缓存误报“已是最新版”）
+        val realtimeResults = coroutineScope {
+            REALTIME_MANIFEST_URLS.map { manifestUrl ->
+                async(Dispatchers.IO) {
+                    withTimeoutOrNull(5_500L) {
+                        fetchText("$manifestUrl?t=$bust")
+                    }
+                }
+            }.awaitAll()
         }
+        val realtimeInfos = mutableListOf<UpdateInfo>()
+        for (res in realtimeResults) {
+            if (res == null) {
+                if (lastError == null) lastError = IOException("实时源请求超时")
+                continue
+            }
+            res.onSuccess { raw -> parseLatestJson(raw)?.let(realtimeInfos::add) }
+                .onFailure { lastError = it }
+        }
+        var best = selectNewest(realtimeInfos)
 
-        // 2. 实时源全部不可达时，遍历兜底 CDN 与 GitHub API 并取版本号最高者
+        // 2. 实时源全部不可达时，并发查询兜底 CDN 与 GitHub API 并取版本号最高者
         if (best == null) {
-            for (manifestUrl in FALLBACK_CDN_URLS) {
-                currentCoroutineContext().ensureActive()
-                fetchText("$manifestUrl?t=${System.currentTimeMillis()}")
-                    .onSuccess { raw -> parseLatestJson(raw)?.let(::consider) }
+            val fallbackResults = coroutineScope {
+                val cdnJobs = FALLBACK_CDN_URLS.map { manifestUrl ->
+                    async(Dispatchers.IO) {
+                        withTimeoutOrNull(6_000L) {
+                            fetchText("$manifestUrl?t=$bust").mapCatching { parseLatestJson(it) }
+                        }
+                    }
+                }
+                val apiJob = async(Dispatchers.IO) {
+                    withTimeoutOrNull(6_000L) {
+                        fetchText(GITHUB_RELEASE_API, githubApi = true).mapCatching { parseGithubReleaseJson(it) }
+                    }
+                }
+                (cdnJobs + apiJob).awaitAll()
+            }
+            val fallbackInfos = mutableListOf<UpdateInfo>()
+            for (res in fallbackResults) {
+                if (res == null) {
+                    if (lastError == null) lastError = IOException("兜底源请求超时")
+                    continue
+                }
+                res.onSuccess { parsed -> if (parsed != null) fallbackInfos.add(parsed) }
                     .onFailure { lastError = it }
             }
-            currentCoroutineContext().ensureActive()
-            fetchText(GITHUB_RELEASE_API, githubApi = true)
-                .onSuccess { raw -> parseGithubReleaseJson(raw)?.let(::consider) }
-                .onFailure { lastError = it }
+            best = selectNewest(fallbackInfos)
         }
 
         val info = best ?: return@withContext Result.failure(

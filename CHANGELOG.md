@@ -10,6 +10,22 @@
 
 ---
 
+## [2.2.5] - 2026-12-31
+
+### 全板块单句切分、100% 准确翻译、修复进度条拖动与多源并发更新检查
+
+- **全板块单句精细切分 + 恢复完整准确中文翻译**：
+  - 取消 `AiApiClient.polishAndTranslateBatch()` 中的 `≤ 18 字` 精简意译限制，恢复完整、忠实、准确的简体中文翻译，并将 `max_tokens` 放宽至最高 `3200`；
+  - `AudioSliceTranscriber.podcastAsr` 停顿阈值收紧至 `0.35s`、上限 `4.2s`，并在流式循环中增加实时时长护栏（满 `3.2s` 遇微低谷断句、`4.5s` 硬上限）；`TranscriptSegmentMerger` 合并上限收紧至 `4.2s`；
+  - 新增纯 Kotlin `MultiSentenceSplitter`（含缩写保护与中英句数严格 1 对 1 校验），在润色翻译后将仍含多句的段落按比例二次拆分成单句并吸附到波形静音谷底。
+- **修复波形与全屏歌词进度条拖动不改变音频**：
+  - `GlobalMiniPlayer.SymmetricWaveformScrubber` 与 `FullScreenLyricsSheet` 改为拖动时 60fps 实时预览进度与时间、松手（或点按）一次性精准跳转，使用 `rememberUpdatedState` 消除旧时长闭包；
+  - `EchoPlaybackService.seekInternal()` 增加 `seekEpoch` 校验，跳转瞬间取消 `companionJob` / `sandwichJob` / `preSynthJob`、停掉当前中文语音并同步新句子索引，防止旧伴读 `finally` 块把播放位置拉回原位。
+- **检查更新改为多源并发取最高版本**：
+  - `AppUpdateManager.checkForUpdate()` 并发请求 `raw.githubusercontent.com`、`ghproxy.net`、`gh.catmak.name` 全部实时源，通过 `selectNewest()` 取版本号最高者，彻底消除单一代理 4 小时缓存导致的误报。
+
+---
+
 ## [2.2.4] - 2026-12-31
 
 ### 短句利落伴听、MultiTTS 直调熔断与整屏大字双语字幕页

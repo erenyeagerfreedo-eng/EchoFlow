@@ -34,7 +34,10 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -174,11 +177,25 @@ fun FullScreenLyricsSheet(
             }
         }
 
-        // 底部紧凑播控条
+        // 底部紧凑播控条（拖动预览，松手一次性精准跳转）
+        var draggingFraction by remember(playback.audioSource) { mutableStateOf<Float?>(null) }
+        val sliderValue = draggingFraction ?: (playback.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        val displayPosMs = if (draggingFraction != null) {
+            (draggingFraction!! * durationMs).toInt()
+        } else {
+            playback.positionMs
+        }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Slider(
-                value = (playback.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
-                onValueChange = { frac -> EchoPlaybackService.seekTo(context, (frac * durationMs).toInt()) },
+                value = sliderValue,
+                onValueChange = { frac -> draggingFraction = frac.coerceIn(0f, 1f) },
+                onValueChangeFinished = {
+                    val target = draggingFraction
+                    draggingFraction = null
+                    if (target != null) {
+                        EchoPlaybackService.seekTo(context, (target * durationMs).toInt())
+                    }
+                },
                 colors = SliderDefaults.colors(
                     thumbColor = accent,
                     activeTrackColor = accent,
@@ -187,7 +204,7 @@ fun FullScreenLyricsSheet(
                 modifier = Modifier.fillMaxWidth().height(28.dp)
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(fmtTime(playback.positionMs), color = muted, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                Text(fmtTime(displayPosMs), color = muted, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
                 Text(fmtTime(durationMs), color = muted, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
             }
             Row(

@@ -46,6 +46,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -472,16 +473,28 @@ private fun MiniPlayerExpandedCard(
             onRequestCache = onRequestCache
         )
 
-        // 对称光波进度条
+        // 对称光波进度条（拖动时 60fps 预览，松手或点按时只发一次精准跳转）
+        var draggingFraction by remember(playback.audioSource) { mutableStateOf<Float?>(null) }
+        val durationMs = playback.durationMs.coerceAtLeast(1000)
+        val displayProgress = draggingFraction ?: progress
+        val displayPosMs = if (draggingFraction != null) {
+            (draggingFraction!! * durationMs).toInt()
+        } else {
+            playback.positionMs
+        }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             SymmetricWaveformScrubber(
-                progress = progress,
+                progress = displayProgress,
                 isDark = isDark,
-                onSeekFraction = onSeekFraction,
+                onDragPreview = { draggingFraction = it },
+                onSeekFraction = { frac ->
+                    draggingFraction = null
+                    onSeekFraction(frac)
+                },
                 modifier = Modifier.fillMaxWidth().height(42.dp)
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(fmtMmSs(playback.positionMs), color = muted, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp)
+                Text(fmtMmSs(displayPosMs), color = muted, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp)
                 Text(fmtMmSs(playback.durationMs), color = muted, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp)
             }
         }
@@ -735,33 +748,65 @@ private fun CelestialPhaseOrbCanvas(
 private fun SymmetricWaveformScrubber(
     progress: Float,
     isDark: Boolean,
+    onDragPreview: (Float?) -> Unit,
     onSeekFraction: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val activeColor = if (isDark) Color(0xFFE8C99B) else Color(0xFF2B5CE6)
     val headColor = if (isDark) Color(0xFFFFF6E3) else Color(0xFF1D4ED8)
     val restColor = if (isDark) Color(0x3DC4CCF0) else Color(0x26111826)
+    val latestOnSeek by rememberUpdatedState(onSeekFraction)
+    val latestOnPreview by rememberUpdatedState(onDragPreview)
+    var localDrag by remember { mutableStateOf<Float?>(null) }
 
     Box(
         modifier = modifier
             .pointerInput(Unit) {
                 detectTapGestures { offset ->
-                    if (size.width > 0) onSeekFraction((offset.x / size.width).coerceIn(0f, 1f))
+                    if (size.width > 0) {
+                        latestOnSeek((offset.x / size.width).coerceIn(0f, 1f))
+                    }
                 }
             }
             .pointerInput(Unit) {
-                detectHorizontalDragGestures { change, _ ->
-                    change.consume()
-                    if (size.width > 0) onSeekFraction((change.position.x / size.width).coerceIn(0f, 1f))
-                }
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        if (size.width > 0) {
+                            val f = (offset.x / size.width).coerceIn(0f, 1f)
+                            localDrag = f
+                            latestOnPreview(f)
+                        }
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        if (size.width > 0) {
+                            val f = (change.position.x / size.width).coerceIn(0f, 1f)
+                            localDrag = f
+                            latestOnPreview(f)
+                        }
+                    },
+                    onDragEnd = {
+                        val finalFrac = localDrag
+                        localDrag = null
+                        latestOnPreview(null)
+                        if (finalFrac != null) {
+                            latestOnSeek(finalFrac)
+                        }
+                    },
+                    onDragCancel = {
+                        localDrag = null
+                        latestOnPreview(null)
+                    }
+                )
             }
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             if (size.minDimension <= 1f) return@Canvas
+            val activeProgress = localDrag ?: progress
             val count = WAVE_HEIGHTS.size
             val slot = size.width / count
             val barW = (slot * 0.56f).coerceAtLeast(2.dp.toPx())
-            val activeIdx = (progress * count).toInt()
+            val activeIdx = (activeProgress * count).toInt()
             val cy = size.height / 2f
 
             WAVE_HEIGHTS.forEachIndexed { idx, amp ->

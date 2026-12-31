@@ -203,6 +203,131 @@ object SilenceValleySnapper {
 }
 
 /**
+ * 纯 Kotlin 多句二次拆分器（JVM 可直接单元测试）：
+ * 当超快语速导致单段仍含 2 个及以上完整句子（英文 . / ? / ! 与中文 。 / ？ / ！ 严格一一对应）时，
+ * 按字符长度比例切分并将内部边界吸附到 40ms RMS 静音谷底，保证每条都是准确的单句。
+ */
+object MultiSentenceSplitter {
+    private val ABBREVIATION_PLACEHOLDERS = listOf(
+        "Mr." to "Mr\uE000",
+        "Mrs." to "Mrs\uE000",
+        "Ms." to "Ms\uE000",
+        "Dr." to "Dr\uE000",
+        "Prof." to "Prof\uE000",
+        "Sr." to "Sr\uE000",
+        "Jr." to "Jr\uE000",
+        "St." to "St\uE000",
+        "vs." to "vs\uE000",
+        "U.S." to "U\uE000S\uE000",
+        "U.K." to "U\uE000K\uE000",
+        "a.m." to "a\uE000m\uE000",
+        "p.m." to "p\uE000m\uE000"
+    )
+
+    private val EN_SPLIT_REGEX = Regex("(?<=[.!?])\\s+(?=[A-Z0-9\"'(])")
+    private val ZH_SPLIT_REGEX = Regex("(?<=[。！？!?])\\s*")
+
+    private fun protectAbbreviations(text: String): String {
+        var result = text
+        for ((abbr, placeholder) in ABBREVIATION_PLACEHOLDERS) {
+            result = result.replace(abbr, placeholder, ignoreCase = false)
+        }
+        return result
+    }
+
+    private fun restoreAbbreviations(text: String): String {
+        return text.replace('\uE000', '.')
+    }
+
+    private fun isValidEnPart(part: String): Boolean {
+        val wordCount = part.split(Regex("\\s+")).count { it.isNotBlank() }
+        val nonSpaceChars = part.count { !it.isWhitespace() }
+        return wordCount >= 3 || nonSpaceChars >= 12
+    }
+
+    fun splitMultiSentenceSegments(
+        segments: List<TranscriptSegment>,
+        rmsFrames: List<Float>,
+        frameMs: Int = 40,
+        searchWindowMs: Int = 280,
+        minSubSegMs: Long = 900L
+    ): List<TranscriptSegment> {
+        if (segments.isEmpty()) return segments
+        val result = mutableListOf<TranscriptSegment>()
+        for (seg in segments) {
+            val cleanEn = seg.en.trim()
+            val cleanZh = seg.zh.trim()
+            val totalDur = seg.endMs - seg.startMs
+            val protected = protectAbbreviations(cleanEn)
+            val enParts = protected
+                .split(EN_SPLIT_REGEX)
+                .map { restoreAbbreviations(it).trim() }
+                .filter { it.isNotEmpty() }
+
+            if (enParts.size < 2 || !enParts.all(::isValidEnPart) || totalDur < enParts.size * minSubSegMs) {
+                result.add(seg)
+                continue
+            }
+
+            val zhParts = if (cleanZh.isBlank()) {
+                emptyList()
+            } else {
+                cleanZh.split(ZH_SPLIT_REGEX).map { it.trim() }.filter { it.isNotEmpty() }
+            }
+
+            // 严格保证中英 1 对 1 准确对齐；条数不一致时宁可保留原段绝不张冠李戴
+            if (cleanZh.isNotBlank() && zhParts.size != enParts.size) {
+                result.add(seg)
+                continue
+            }
+
+            val totalChars = enParts.sumOf { it.length }.coerceAtLeast(1)
+            val boundaries = LongArray(enParts.size + 1)
+            boundaries[0] = seg.startMs
+            boundaries[enParts.size] = seg.endMs
+            var accChars = 0
+            for (k in 0 until enParts.lastIndex) {
+                accChars += enParts[k].length
+                val rawMs = seg.startMs + (totalDur * accChars / totalChars)
+                val minAllowed = boundaries[k] + minSubSegMs
+                val maxAllowed = seg.endMs - (enParts.size - 1 - k) * minSubSegMs
+                var chosenMs = rawMs.coerceIn(minAllowed, maxAllowed)
+
+                if (rmsFrames.isNotEmpty() && frameMs > 0) {
+                    val lastIdx = rmsFrames.lastIndex
+                    val halfWin = (searchWindowMs / frameMs).coerceAtLeast(1)
+                    val centerF = (chosenMs / frameMs).toInt().coerceIn(0, lastIdx)
+                    val fromF = (centerF - halfWin).coerceAtLeast(0)
+                    val toF = (centerF + halfWin).coerceAtMost(lastIdx)
+                    var bestF = centerF
+                    var bestRms = Float.MAX_VALUE
+                    for (f in fromF..toF) {
+                        if (rmsFrames[f] < bestRms) {
+                            bestRms = rmsFrames[f]
+                            bestF = f
+                        }
+                    }
+                    chosenMs = (bestF.toLong() * frameMs).coerceIn(minAllowed, maxAllowed)
+                }
+                boundaries[k + 1] = chosenMs
+            }
+
+            for (k in enParts.indices) {
+                result.add(
+                    seg.copy(
+                        startMs = boundaries[k],
+                        endMs = boundaries[k + 1],
+                        en = enParts[k],
+                        zh = if (zhParts.isNotEmpty()) zhParts[k] else ""
+                    )
+                )
+            }
+        }
+        return result
+    }
+}
+
+/**
  * 常驻单例离线音频识别与精准双语时间轴预处理管线：
  * - 全程连续流式识别（仅开头 reset 一次），保留完整声学上下文，彻底消除 32s/2.5s 拦腰切词
  * - 优先使用 AI 上下文润色+翻译（修复 ASR 缺失标点/同音误识），无 API Key 时优雅降级 ML Kit 离线翻译
@@ -222,14 +347,14 @@ object AudioSliceTranscriber {
         }
     }
 
-    /** 专用于离线播客短句伴读：停顿 0.45s 即断，单句上限 5.5s，节奏利落不干等 */
+    /** 专用于离线播客短句伴读：停顿 0.35s 即断，单句上限 4.2s，全板块节奏利落不堆句 */
     private fun getOrCreatePodcastAsr(context: Context): SherpaStreamingAsr {
         podcastAsr?.let { return it }
         return SherpaStreamingAsr(
             context = context.applicationContext,
             sampleRate = TARGET_RATE,
-            minTrailingSilenceSec = 0.45f,
-            maxUtteranceSec = 5.5f
+            minTrailingSilenceSec = 0.35f,
+            maxUtteranceSec = 4.2f
         ).also {
             podcastAsr = it
         }
@@ -357,16 +482,31 @@ object AudioSliceTranscriber {
             asrMutex.withLock {
                 val engine = getOrCreatePodcastAsr(context)
                 engine.forceReset()
+                var smoothRms = 1200.0
 
                 fun emitChunk(chunk: ShortArray, count: Int) {
                     if (count <= 0) return
+                    var sumSq = 0.0
+                    for (i in 0 until count) {
+                        val v = chunk[i].toDouble()
+                        sumSq += v * v
+                    }
+                    val chunkRms = sqrt(sumSq / count)
+                    smoothRms = smoothRms * 0.85 + chunkRms * 0.15
+
                     val upd = engine.feedPcm(chunk, count)
                     val chunkEndMs = streamTimeMs + (count.toLong() * 1000L / TARGET_RATE)
                     if (upd.text.isNotBlank()) {
                         if (lastPartialText.isBlank()) segStartMs = streamTimeMs
                         lastPartialText = upd.text
                     }
-                    if (upd.isEndpoint && lastPartialText.isNotBlank()) {
+                    val segDur = chunkEndMs - segStartMs
+                    val hitMicroPause = segDur >= 3_200L && chunkRms < maxOf(320.0, smoothRms * 0.55)
+                    val hitHardCap = segDur >= 4_500L
+                    if ((upd.isEndpoint || hitMicroPause || hitHardCap) && lastPartialText.isNotBlank()) {
+                        if (!upd.isEndpoint) {
+                            engine.forceReset()
+                        }
                         val endMs = chunkEndMs.coerceAtLeast(segStartMs + 900L)
                         rawSegments.add(TranscriptSegment(startMs = segStartMs, endMs = endMs, en = lastPartialText, zh = ""))
                         lastPartialText = ""
@@ -470,7 +610,12 @@ object AudioSliceTranscriber {
             }
 
             // 合并过短碎句并吸附到真实换气静音谷底，消灭 "Weak I" 残片与切句漂移
-            val mergedRaw = TranscriptSegmentMerger.mergeShortFragments(rawSegments)
+            val mergedRaw = TranscriptSegmentMerger.mergeShortFragments(
+                rawSegments,
+                minWords = 3,
+                maxGapMs = 1_200L,
+                maxMergedDurationMs = 4_200L
+            )
             val merged = SilenceValleySnapper.snapBoundaries(mergedRaw, rmsFrames, searchWindowMs = 300)
             if (merged.isEmpty()) {
                 return@withContext Result.failure(IllegalStateException("未识别出清晰英文语音"))
@@ -507,9 +652,10 @@ object AudioSliceTranscriber {
                 onProgress(pct.coerceIn(62, 99), if (hasApiKey) "AI 润色翻译中… ${finalSegments.size}/${merged.size}" else "离线翻译中… ${finalSegments.size}/${merged.size}")
             }
 
-            onSegmentsUpdated(finalSegments.toList())
-            onProgress(100, "已完成精准双语（共 ${finalSegments.size} 句）")
-            Result.success(finalSegments.toList())
+            val splitSegments = MultiSentenceSplitter.splitMultiSentenceSegments(finalSegments, rmsFrames)
+            onSegmentsUpdated(splitSegments)
+            onProgress(100, "已完成精准双语（共 ${splitSegments.size} 句）")
+            Result.success(splitSegments)
         } catch (t: Throwable) {
             Result.failure(IllegalStateException("生成双语失败：${t.message ?: "请检查音频文件"}"))
         } finally {

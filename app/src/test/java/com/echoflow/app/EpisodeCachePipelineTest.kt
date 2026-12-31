@@ -1,5 +1,6 @@
 package com.echoflow.app
 
+import com.echoflow.app.data.caption.MultiSentenceSplitter
 import com.echoflow.app.data.caption.SilenceValleySnapper
 import com.echoflow.app.data.caption.TranscriptSegment
 import com.echoflow.app.data.caption.TranscriptSegmentMerger
@@ -71,5 +72,49 @@ class EpisodeCachePipelineTest {
         val snapped = SilenceValleySnapper.snapBoundaries(segs, rms, frameMs = 40, searchWindowMs = 360)
         assertEquals(2200L, snapped[0].endMs)
         assertEquals(2200L, snapped[1].startMs)
+    }
+
+    @Test
+    fun multiSentenceSplitterSplitsMatchedEnZhAndSnapsToValley() {
+        val segs = listOf(
+            TranscriptSegment(
+                startMs = 0L,
+                endMs = 4000L,
+                en = "That joke really caught me off guard. Everybody in the room started laughing.",
+                zh = "那个笑话真的让我猝不及防。屋里的每个人都笑了起来。"
+            )
+        )
+        // Expected proportional cut near ~1900ms (frame 47); put silence valley at frame 49 (1960ms)
+        val rms = MutableList(110) { 1000f }
+        rms[49] = 30f
+        val split = MultiSentenceSplitter.splitMultiSentenceSegments(segs, rms, frameMs = 40, searchWindowMs = 280)
+        assertEquals(2, split.size)
+        assertEquals("That joke really caught me off guard.", split[0].en)
+        assertEquals("那个笑话真的让我猝不及防。", split[0].zh)
+        assertEquals("Everybody in the room started laughing.", split[1].en)
+        assertEquals("屋里的每个人都笑了起来。", split[1].zh)
+        assertEquals(1960L, split[0].endMs)
+        assertEquals(1960L, split[1].startMs)
+    }
+
+    @Test
+    fun multiSentenceSplitterKeepsAbbreviationsAndMismatchedCountsIntact() {
+        val abbrSeg = TranscriptSegment(
+            startMs = 0L,
+            endMs = 4000L,
+            en = "I met Dr. Smith in the U.S. yesterday morning.",
+            zh = "我昨天早上在美国见到了史密斯医生。"
+        )
+        val mismatchSeg = TranscriptSegment(
+            startMs = 4000L,
+            endMs = 8000L,
+            en = "First sentence is here. Second sentence follows right after.",
+            zh = "这里把两句话合译成了一句中文"
+        )
+        val split = MultiSentenceSplitter.splitMultiSentenceSegments(listOf(abbrSeg, mismatchSeg), emptyList())
+        assertEquals(2, split.size)
+        assertEquals(abbrSeg.en, split[0].en)
+        assertEquals(mismatchSeg.en, split[1].en)
+        assertEquals(mismatchSeg.zh, split[1].zh)
     }
 }
