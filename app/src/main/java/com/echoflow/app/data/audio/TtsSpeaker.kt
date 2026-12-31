@@ -168,6 +168,12 @@ class TtsSpeaker(context: Context) {
         }
     }
 
+    /** 离线语音包下载完成后热加载 Kokoro，无需重启 App */
+    fun reloadOfflineModels() {
+        offlineInitAttempted = false
+        prewarm()
+    }
+
     fun updateVoiceAndSpeed(speakerId: Int, newSpeed: Float) {
         defaultSpeakerId = KokoroVoice.fromSid(speakerId).sid
         speed = newSpeed.coerceIn(0.6f, 1.4f)
@@ -255,6 +261,40 @@ class TtsSpeaker(context: Context) {
             onRealSecondPlayed = null
         )
         true
+    }
+
+    /**
+     * 阻塞朗读一句英文（供「通勤盲听复习」精确等待读完再进入回想倒计时）。
+     * 未下载 Kokoro 模型时自动优雅降级为系统 TTS 并按字数估算等待。
+     */
+    suspend fun speakEnglishBlocking(
+        text: String,
+        rate: Float = speed,
+        speakerIdOverride: Int? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return@withContext false
+        val safeRate = rate.coerceIn(0.6f, 1.4f)
+        val sid = speakerIdOverride ?: defaultSpeakerId
+        val pair = synthesizeCached(clean, sid, safeRate, expectedGen = null)
+        if (pair != null && pair.first.isNotEmpty()) {
+            val myGen = generationId.incrementAndGet()
+            playPcmChunked(
+                pcm16 = pair.first,
+                sampleRate = pair.second,
+                myGen = myGen,
+                tracker = HonestPlaybackTracker(),
+                onRealSecondPlayed = null
+            )
+            return@withContext true
+        }
+        if (systemTtsReady) {
+            speakWithSystemFallback(listOf(clean), safeRate, playingId = null)
+            val approxMs = ((clean.length * 75L) / safeRate).toLong().coerceIn(1100L, 6500L)
+            delay(approxMs)
+            return@withContext true
+        }
+        false
     }
 
     fun speak(
@@ -464,10 +504,10 @@ class TtsSpeaker(context: Context) {
     private suspend fun ensureOfflineTts(): OfflineTts? = initMutex.withLock {
         offlineTts?.let { return@withLock it }
         if (offlineInitAttempted) return@withLock null
+        val modelDir = ensureAssetsExtracted() ?: return@withLock null
         offlineInitAttempted = true
         _isPreparing.value = true
         try {
-            val modelDir = ensureAssetsExtracted()
             val modelFile = File(modelDir, "model.int8.onnx")
             val voicesFile = File(modelDir, "voices.bin")
             val tokensFile = File(modelDir, "tokens.txt")
@@ -590,7 +630,7 @@ class TtsSpeaker(context: Context) {
         try { systemTts?.shutdown() } catch (_: Throwable) {}
     }
 
-    private fun ensureAssetsExtracted(): File {
+    private fun ensureAssetsExtracted(): File? {
         val legacyDir = File(appContext.filesDir, "kokoro-en")
         if (legacyDir.exists()) {
             runCatching { legacyDir.deleteRecursively() }
@@ -599,6 +639,9 @@ class TtsSpeaker(context: Context) {
         val marker = File(outDir, ".ready_kokoro_multi_v1_0")
         if (marker.exists() && File(outDir, "model.int8.onnx").exists() && File(outDir, "voices.bin").exists()) {
             return outDir
+        }
+        if (!OfflineModelManager.hasBundledAsset(appContext, "kokoro-multi", "model.int8.onnx")) {
+            return null
         }
         outDir.mkdirs()
         copyAssetFolder("kokoro-multi", outDir)

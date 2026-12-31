@@ -92,6 +92,7 @@ fun GlobalMiniPlayerOverlay(
     onExpandedChange: (Boolean) -> Unit,
     onOpenTranscript: () -> Unit,
     onSpeedPersist: (Float) -> Unit,
+    onRequestBilingualCache: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -126,7 +127,14 @@ fun GlobalMiniPlayerOverlay(
                         else -> playback.sandwichStatus ?: playback.companionStatus
                     },
                     onExpand = { onExpandedChange(true) },
-                    onToggleMode = { EchoPlaybackService.setBilingualMode(context, !playback.bilingualMode) },
+                    onToggleMode = {
+                        val wantBilingual = !playback.bilingualMode
+                        if (wantBilingual && playback.audioSource.startsWith("http") && !playback.hasBilingualTranscript && onRequestBilingualCache != null) {
+                            onRequestBilingualCache()
+                        } else {
+                            EchoPlaybackService.setBilingualMode(context, wantBilingual)
+                        }
+                    },
                     onTogglePlay = { EchoPlaybackService.togglePlayPause(context) }
                 )
             } else {
@@ -143,7 +151,11 @@ fun GlobalMiniPlayerOverlay(
                         EchoPlaybackService.seekTo(context, (frac * durationMs).toInt())
                     },
                     onSetMode = { bilingual ->
-                        EchoPlaybackService.setBilingualMode(context, bilingual)
+                        if (bilingual && playback.audioSource.startsWith("http") && !playback.hasBilingualTranscript && onRequestBilingualCache != null) {
+                            onRequestBilingualCache()
+                        } else {
+                            EchoPlaybackService.setBilingualMode(context, bilingual)
+                        }
                     },
                     onRewind5s = { EchoPlaybackService.rewindSeconds(context, 5) },
                     onTogglePlay = { EchoPlaybackService.togglePlayPause(context) },

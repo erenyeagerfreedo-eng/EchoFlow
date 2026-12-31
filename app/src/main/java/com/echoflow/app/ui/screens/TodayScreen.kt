@@ -578,6 +578,7 @@ fun TodayScreen(
 
     // FSRS Swipeable 3-Min Personal Review Sheet
     if (showReviewSheet && dueVocab.isNotEmpty()) {
+        var audioReviewMode by remember { mutableStateOf(false) }
         ModalBottomSheet(
             onDismissRequest = { showReviewSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -590,10 +591,61 @@ fun TodayScreen(
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 32.dp)
             ) {
-                Text("FSRS 个人复盘（到期 ${dueVocab.size} 条）", color = colors.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (audioReviewMode) "通勤盲听（${dueVocab.size} 条）" else "FSRS 个人复盘（到期 ${dueVocab.size} 条）",
+                        color = colors.ink,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(sheetCardBg)
+                            .border(0.5.dp, colors.hairline, CircleShape)
+                            .clickable { audioReviewMode = !audioReviewMode }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = if (audioReviewMode) "切回卡片" else "盲听模式",
+                            color = sheetAccent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.height(16.dp))
 
-                SwipeableDiagnosisStack(
+                if (audioReviewMode) {
+                    com.echoflow.app.ui.components.AudioReviewPanel(
+                        items = dueVocab,
+                        settings = settings,
+                        tts = tts,
+                        sheetCardBg = sheetCardBg,
+                        sheetAccent = sheetAccent,
+                        onMarkGood = { card ->
+                            val next = FsrsScheduler.scheduleNext(card.fsrsStability, card.fsrsDifficulty, FsrsRating.GOOD)
+                            scope.launch {
+                                dao.updateVocabCard(
+                                    card.copy(
+                                        fsrsStability = next.stability,
+                                        fsrsDifficulty = next.difficulty,
+                                        nextReviewAt = next.nextReviewAtMs
+                                    )
+                                )
+                                val today = dao.getActivityForDate(todayKey) ?: DailyActivityEntity(todayKey)
+                                dao.upsertActivity(today.copy(masteredCount = today.masteredCount + 1))
+                            }
+                            onShowToast("已记住了 · ${card.word}")
+                        },
+                        onFinished = { audioReviewMode = false }
+                    )
+                } else SwipeableDiagnosisStack(
                     items = dueVocab,
                     onEmptyReset = { showReviewSheet = false }
                 ) { card, idx, total ->

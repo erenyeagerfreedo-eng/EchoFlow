@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import com.echoflow.app.data.audio.OfflineModelManager
 import com.echoflow.app.data.remote.AiApiClient
 import com.echoflow.app.data.settings.AppSettings
 import kotlinx.coroutines.Dispatchers
@@ -131,6 +132,11 @@ object AudioSliceTranscriber {
         }
     }
 
+    fun resetAsr() {
+        runCatching { sharedAsr?.release() }
+        sharedAsr = null
+    }
+
     suspend fun transcribeSlice(
         context: Context,
         filePath: String,
@@ -174,6 +180,11 @@ object AudioSliceTranscriber {
         val file = File(filePath)
         if (!file.exists() || file.length() < 16 * 1024L) {
             return@withContext Result.failure(IllegalStateException("本地音频文件不存在"))
+        }
+        if (!OfflineModelManager.isAsrReady(context) &&
+            !OfflineModelManager.hasBundledAsset(context, "asr-en", "encoder.int8.onnx")
+        ) {
+            return@withContext Result.failure(IllegalStateException("请先在设置中下载离线英文字幕识别包（约 36 MB）"))
         }
 
         val extractor = MediaExtractor()

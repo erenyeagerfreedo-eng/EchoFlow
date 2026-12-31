@@ -102,12 +102,15 @@ import kotlin.math.hypot
 import com.echoflow.app.BuildConfig
 import com.echoflow.app.EchoApplication
 import com.echoflow.app.MainActivity
+import com.echoflow.app.data.audio.OfflineModelManager
 import com.echoflow.app.data.caption.LiveCaptionBus
 import com.echoflow.app.data.update.AppUpdateManager
 import com.echoflow.app.data.update.UpdateInfo
 import com.echoflow.app.service.EchoPlaybackBus
 import com.echoflow.app.ui.components.AppUpdateDialog
+import com.echoflow.app.ui.components.BilingualCacheGuideDialog
 import com.echoflow.app.ui.components.GlobalMiniPlayerOverlay
+import com.echoflow.app.ui.components.OfflineModelDialog
 import com.echoflow.app.data.local.AudioEntryEntity
 import com.echoflow.app.data.local.LifetimeStats
 import com.echoflow.app.data.settings.AppSettings
@@ -182,6 +185,8 @@ fun EchoAppRoot(
     }
 
     var showFirstRunApiPrompt by remember { mutableStateOf(false) }
+    var showOfflineModelPrompt by remember { mutableStateOf(false) }
+    var showBilingualCacheGuide by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
     var didAutoCheckUpdate by remember { mutableStateOf(false) }
 
@@ -195,6 +200,8 @@ fun EchoAppRoot(
         val loaded = settingsLoaded ?: return@LaunchedEffect
         if (!loaded.hasSeenApiOnboarding && !loaded.hasTextKey()) {
             showFirstRunApiPrompt = true
+        } else if (!loaded.hasDismissedModelPrompt && !OfflineModelManager.isAllReady(app)) {
+            showOfflineModelPrompt = true
         }
         if (!didAutoCheckUpdate) {
             didAutoCheckUpdate = true
@@ -359,10 +366,11 @@ fun EchoAppRoot(
                 },
                 confirmButton = {
                     TextButton(onClick = {
-                        clipboard.setText(AnnotatedString(logText))
+                        val diag = AppUpdateManager.buildDiagnosticSummary(app)
+                        clipboard.setText(AnnotatedString("$diag\n\n$logText"))
                         CrashLogger.clear(app)
                         crashLog = null
-                        showToast("已复制异常日志")
+                        showToast("已复制异常日志与设备信息")
                     }) {
                         Text("复制日志", color = colors.accent, fontWeight = FontWeight.SemiBold)
                     }
@@ -423,6 +431,33 @@ fun EchoAppRoot(
                 onIgnoreVersion = { ver ->
                     scope.launch { app.settings.setIgnoredUpdateVersion(ver) }
                     availableUpdate = null
+                },
+                onShowToast = showToast
+            )
+        }
+
+        if (showOfflineModelPrompt && crashLog == null && !showFirstRunApiPrompt && pendingUpdate == null) {
+            OfflineModelDialog(
+                tts = app.tts,
+                onDismiss = {
+                    showOfflineModelPrompt = false
+                    scope.launch { app.settings.markModelPromptDismissed() }
+                },
+                onCompleted = { showOfflineModelPrompt = false },
+                onShowToast = showToast
+            )
+        }
+
+        if (showBilingualCacheGuide && playback.audioSource.isNotBlank()) {
+            BilingualCacheGuideDialog(
+                playback = playback,
+                audioEntries = audioEntries,
+                settings = settings,
+                dao = dao,
+                onDismiss = { showBilingualCacheGuide = false },
+                onOpenDetail = { entry ->
+                    miniPlayerExpanded = false
+                    overlayRoute = OverlayRoute.AudioDetail(entry)
                 },
                 onShowToast = showToast
             )
@@ -595,7 +630,8 @@ fun EchoAppRoot(
                             },
                             onSpeedPersist = { newSpeed ->
                                 scope.launch { app.settings.setTtsSpeed(newSpeed) }
-                            }
+                            },
+                            onRequestBilingualCache = { showBilingualCacheGuide = true }
                         )
                     }
                     LiquidGlassBottomNav(

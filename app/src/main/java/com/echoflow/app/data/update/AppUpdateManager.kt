@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.echoflow.app.BuildConfig
+import com.echoflow.app.data.audio.OfflineModelManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -35,6 +37,7 @@ data class UpdateInfo(
     val apkUrl: String,
     val sizeBytes: Long = 0L,
     val mirrorPrefixes: List<String> = emptyList(),
+    val modelMirrors: List<String> = emptyList(),
     val publishedAt: String = ""
 )
 
@@ -88,6 +91,11 @@ object AppUpdateManager {
     private const val STALE_APK_MAX_AGE_MS = 3L * 24L * 60L * 60L * 1000L
     private const val MIN_VALID_APK_BYTES = 10L * 1024L * 1024L
 
+    val DEFAULT_MIRRORS = listOf(
+        "https://gh.catmak.name/",
+        "https://ghproxy.net/"
+    )
+
     val MANIFEST_URLS = listOf(
         "https://cdn.jsdelivr.net/gh/$REPO_OWNER/$REPO_NAME@main/latest.json",
         "https://gcore.jsdelivr.net/gh/$REPO_OWNER/$REPO_NAME@main/latest.json",
@@ -134,6 +142,12 @@ object AppUpdateManager {
                 ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim() }
                 ?.filter { it.startsWith("http://") || it.startsWith("https://") }
                 ?: emptyList()
+            val modelMirrors = obj["modelMirrors"]
+                ?.jsonArray
+                ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim() }
+                ?.filter { it.startsWith("http://") || it.startsWith("https://") }
+                ?.takeIf { it.isNotEmpty() }
+                ?: mirrors
             UpdateInfo(
                 versionName = versionName,
                 versionCode = obj["versionCode"]?.jsonPrimitive?.intOrNull ?: 0,
@@ -142,6 +156,7 @@ object AppUpdateManager {
                 apkUrl = apkUrl,
                 sizeBytes = obj["sizeBytes"]?.jsonPrimitive?.longOrNull ?: 0L,
                 mirrorPrefixes = mirrors,
+                modelMirrors = modelMirrors,
                 publishedAt = obj.string("publishedAt").orEmpty().trim()
             )
         }.getOrNull()
@@ -168,32 +183,47 @@ object AppUpdateManager {
                 notes = obj.string("body").orEmpty().trim(),
                 apkUrl = apkUrl,
                 sizeBytes = apkAsset["size"]?.jsonPrimitive?.longOrNull ?: 0L,
-                mirrorPrefixes = emptyList(),
+                mirrorPrefixes = DEFAULT_MIRRORS,
+                modelMirrors = DEFAULT_MIRRORS,
                 publishedAt = obj.string("published_at").orEmpty().trim()
             )
         }.getOrNull()
     }
 
     fun buildDownloadCandidates(info: UpdateInfo): List<String> {
-        val cleanApkUrl = info.apkUrl.trim()
-        if (cleanApkUrl.isBlank()) return emptyList()
+        return buildMirrorCandidates(info.apkUrl, info.mirrorPrefixes)
+    }
+
+    fun buildMirrorCandidates(directUrl: String, mirrorPrefixes: List<String>): List<String> {
+        val cleanUrl = directUrl.trim()
+        if (cleanUrl.isBlank()) return emptyList()
         val result = LinkedHashSet<String>()
-        for (rawPrefix in info.mirrorPrefixes) {
+        for (rawPrefix in mirrorPrefixes) {
             val prefix = rawPrefix.trim().trimEnd('/')
             if (prefix.startsWith("http://") || prefix.startsWith("https://")) {
-                result.add("$prefix/$cleanApkUrl")
+                result.add("$prefix/$cleanUrl")
             }
         }
-        result.add(cleanApkUrl)
+        result.add(cleanUrl)
         return result.toList()
     }
 
-    fun sourceLabelFor(url: String, info: UpdateInfo): String {
+    fun sourceLabelFor(url: String, directUrl: String): String {
         val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
-        if (url == info.apkUrl.trim() || host.equals("github.com", ignoreCase = true)) {
+        if (url == directUrl.trim() || host.equals("github.com", ignoreCase = true)) {
             return "GitHub 直连"
         }
         return if (host.isNotBlank()) "镜像 $host" else "备用节点"
+    }
+
+    suspend fun fetchLatestMirrors(): List<String> = withContext(Dispatchers.IO) {
+        for (manifestUrl in MANIFEST_URLS) {
+            val text = fetchText("$manifestUrl?t=${System.currentTimeMillis() / 300_000L}").getOrNull() ?: continue
+            val parsed = parseLatestJson(text) ?: continue
+            val list = parsed.modelMirrors.ifEmpty { parsed.mirrorPrefixes }
+            if (list.isNotEmpty()) return@withContext list
+        }
+        DEFAULT_MIRRORS
     }
 
     suspend fun checkForUpdate(
@@ -240,7 +270,7 @@ object AppUpdateManager {
         return runCatching {
             val builder = Request.Builder()
                 .url(url)
-                .header("User-Agent", "EchoFlow-Updater/2.1")
+                .header("User-Agent", "EchoFlow-Updater/2.2")
                 .header("Cache-Control", "no-cache")
             if (githubApi) {
                 builder.header("Accept", "application/vnd.github+json")
@@ -267,14 +297,8 @@ object AppUpdateManager {
         return File(getUpdateDir(context), "EchoFlow-$safeVer.apk")
     }
 
-    private fun isValidApkFile(file: File, expectedSize: Long): Boolean {
-        if (!file.exists() || !file.isFile) return false
-        val len = file.length()
-        if (expectedSize > 0L) {
-            if (len != expectedSize) return false
-        } else if (len < MIN_VALID_APK_BYTES) {
-            return false
-        }
+    private fun hasZipMagic(file: File): Boolean {
+        if (!file.exists() || file.length() < 2L) return false
         return runCatching {
             FileInputStream(file).use { fis ->
                 val head = ByteArray(2)
@@ -283,59 +307,120 @@ object AppUpdateManager {
         }.getOrDefault(false)
     }
 
-    suspend fun downloadUpdateApk(
-        context: Context,
-        info: UpdateInfo,
+    private fun isValidFile(file: File, expectedSize: Long, minBytes: Long, verifyZipMagic: Boolean): Boolean {
+        if (!file.exists() || !file.isFile) return false
+        val len = file.length()
+        if (expectedSize > 0L) {
+            if (len != expectedSize) return false
+        } else if (len < minBytes) {
+            return false
+        }
+        return !verifyZipMagic || hasZipMagic(file)
+    }
+
+    /**
+     * 通用 HTTP Range 断点续传下载器（APK 更新 & 离线模型包共用）：
+     * - 遇到网络波动时保留有效 `.part`，下次点击重试直接从断点续传
+     * - 仅在用户主动取消或文件头损坏时清理 `.part`
+     */
+    suspend fun downloadFileWithResume(
+        candidates: List<String>,
+        directUrlForLabel: String,
+        targetFile: File,
+        expectedSizeBytes: Long,
+        minValidBytes: Long = MIN_VALID_APK_BYTES,
+        verifyZipMagic: Boolean = true,
         onProgress: (pct: Int, writtenBytes: Long, totalBytes: Long, sourceLabel: String) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
-        val target = targetApkFile(context, info.versionName)
-        if (isValidApkFile(target, info.sizeBytes)) {
-            onProgress(100, target.length(), target.length(), "已缓存安装包")
-            return@withContext Result.success(target)
+        if (isValidFile(targetFile, expectedSizeBytes, minValidBytes, verifyZipMagic)) {
+            onProgress(100, targetFile.length(), targetFile.length(), "已缓存")
+            return@withContext Result.success(targetFile)
         }
-
-        val candidates = buildDownloadCandidates(info)
         if (candidates.isEmpty()) {
-            return@withContext Result.failure(IOException("缺少安装包下载地址"))
+            return@withContext Result.failure(IOException("缺少下载地址"))
         }
 
-        val partFile = File(target.parentFile, "${target.name}.part")
+        targetFile.parentFile?.mkdirs()
+        val partFile = File(targetFile.parentFile, "${targetFile.name}.part")
+        if (partFile.exists() && verifyZipMagic && !hasZipMagic(partFile)) {
+            partFile.delete()
+        }
+        if (expectedSizeBytes > 0L && partFile.exists() && partFile.length() > expectedSizeBytes) {
+            partFile.delete()
+        }
+
         var lastError: Throwable? = null
 
         for (candidate in candidates) {
             currentCoroutineContext().ensureActive()
-            val label = sourceLabelFor(candidate, info)
-            if (partFile.exists()) partFile.delete()
+            val label = sourceLabelFor(candidate, directUrlForLabel)
             try {
-                onProgress(0, 0L, info.sizeBytes, label)
-                val req = Request.Builder()
-                    .url(candidate)
-                    .header("User-Agent", "EchoFlow-Updater/2.1")
-                    .header("Accept", "application/vnd.android.package-archive,application/octet-stream,*/*")
-                    .build()
+                val existingBytes = if (partFile.exists() &&
+                    (expectedSizeBytes <= 0L || partFile.length() < expectedSizeBytes)
+                ) {
+                    partFile.length()
+                } else 0L
 
-                downloadClient.newCall(req).execute().use { resp ->
+                val startPct = if (expectedSizeBytes > 0L && existingBytes > 0L) {
+                    ((existingBytes * 100L) / expectedSizeBytes).toInt().coerceIn(0, 99)
+                } else 0
+                onProgress(
+                    startPct,
+                    existingBytes,
+                    expectedSizeBytes,
+                    if (existingBytes > 0L) "续传 · $label" else label
+                )
+
+                val reqBuilder = Request.Builder()
+                    .url(candidate)
+                    .header("User-Agent", "EchoFlow-Updater/2.2")
+                    .header("Accept", "application/vnd.android.package-archive,application/zip,application/octet-stream,*/*")
+                if (existingBytes > 0L) {
+                    reqBuilder.header("Range", "bytes=$existingBytes-")
+                }
+
+                downloadClient.newCall(reqBuilder.build()).execute().use { resp ->
+                    if (resp.code == 416) {
+                        // Range 超出服务器文件长度，若已完整直接校验，否则重来
+                        if (isValidFile(partFile, expectedSizeBytes, minValidBytes, verifyZipMagic)) {
+                            promotePartFile(partFile, targetFile)
+                            onProgress(100, targetFile.length(), targetFile.length(), label)
+                            return@withContext Result.success(targetFile)
+                        }
+                        partFile.delete()
+                        throw IOException("$label 断点偏移失效，将重试")
+                    }
                     if (!resp.isSuccessful) throw IOException("$label HTTP ${resp.code}")
                     val contentType = resp.header("Content-Type").orEmpty().lowercase()
                     if (contentType.contains("text/html")) {
-                        throw IOException("$label 返回了网页而非安装包")
+                        throw IOException("$label 返回了网页而非文件")
                     }
                     val body = resp.body ?: throw IOException("$label 响应体为空")
-                    val total = body.contentLength().takeIf { it > 0L } ?: info.sizeBytes
+
+                    val isResumed206 = resp.code == 206 && existingBytes > 0L
+                    var written = if (isResumed206) existingBytes else 0L
+                    val bodyLen = body.contentLength().takeIf { it > 0L } ?: 0L
+                    val total = when {
+                        isResumed206 && bodyLen > 0L -> existingBytes + bodyLen
+                        bodyLen > 0L -> bodyLen
+                        else -> expectedSizeBytes
+                    }
+
                     val buf = ByteArray(64 * 1024)
-                    var written = 0L
-                    var checkedMagic = false
+                    var checkedMagic = isResumed206 && (!verifyZipMagic || hasZipMagic(partFile))
                     var lastReportMs = 0L
 
                     body.byteStream().use { input ->
-                        FileOutputStream(partFile).use { output ->
+                        FileOutputStream(partFile, isResumed206).use { output ->
                             while (true) {
                                 currentCoroutineContext().ensureActive()
                                 val read = input.read(buf)
                                 if (read <= 0) break
                                 if (!checkedMagic) {
-                                    if (read < 2 || buf[0] != 0x50.toByte() || buf[1] != 0x4B.toByte()) {
-                                        throw IOException("$label 文件头校验失败（非有效 APK）")
+                                    if (verifyZipMagic && (read < 2 || buf[0] != 0x50.toByte() || buf[1] != 0x4B.toByte())) {
+                                        output.flush()
+                                        partFile.delete()
+                                        throw IOException("$label 文件头校验失败")
                                     }
                                     checkedMagic = true
                                 }
@@ -345,34 +430,59 @@ object AppUpdateManager {
                                 if (now - lastReportMs >= 120L) {
                                     lastReportMs = now
                                     val pct = if (total > 0L) ((written * 100L) / total).toInt().coerceIn(0, 99) else 0
-                                    onProgress(pct, written, total, label)
+                                    onProgress(pct, written, total, if (isResumed206) "续传 · $label" else label)
                                 }
                             }
                             output.flush()
                         }
                     }
 
-                    if (!isValidApkFile(partFile, info.sizeBytes)) {
-                        throw IOException("$label 安装包不完整")
+                    if (!isValidFile(partFile, expectedSizeBytes, minValidBytes, verifyZipMagic)) {
+                        throw IOException("$label 下载不完整，重试将断点续传")
                     }
-                    if (target.exists()) target.delete()
-                    if (!partFile.renameTo(target)) {
-                        partFile.copyTo(target, overwrite = true)
-                        partFile.delete()
-                    }
-                    onProgress(100, target.length(), target.length(), label)
-                    return@withContext Result.success(target)
+                    promotePartFile(partFile, targetFile)
+                    onProgress(100, targetFile.length(), targetFile.length(), label)
+                    return@withContext Result.success(targetFile)
                 }
             } catch (ce: CancellationException) {
-                partFile.delete()
+                // 用户主动取消：保留 `.part` 方便下次继续下载
                 throw ce
             } catch (t: Throwable) {
-                partFile.delete()
+                // 网络中断保留有效 `.part` 以便下一节点或下次重试断点续传
+                if (partFile.exists() && verifyZipMagic && !hasZipMagic(partFile)) {
+                    partFile.delete()
+                }
                 lastError = t
             }
         }
 
-        Result.failure(lastError ?: IOException("所有下载节点均失败，请尝试浏览器下载"))
+        Result.failure(lastError ?: IOException("所有下载节点均失败，重试可从断点继续"))
+    }
+
+    private fun promotePartFile(partFile: File, targetFile: File) {
+        if (targetFile.exists()) targetFile.delete()
+        if (!partFile.renameTo(targetFile)) {
+            partFile.copyTo(targetFile, overwrite = true)
+            partFile.delete()
+        }
+    }
+
+    suspend fun downloadUpdateApk(
+        context: Context,
+        info: UpdateInfo,
+        onProgress: (pct: Int, writtenBytes: Long, totalBytes: Long, sourceLabel: String) -> Unit
+    ): Result<File> {
+        val target = targetApkFile(context, info.versionName)
+        val candidates = buildDownloadCandidates(info)
+        return downloadFileWithResume(
+            candidates = candidates,
+            directUrlForLabel = info.apkUrl,
+            targetFile = target,
+            expectedSizeBytes = info.sizeBytes,
+            minValidBytes = MIN_VALID_APK_BYTES,
+            verifyZipMagic = true,
+            onProgress = onProgress
+        )
     }
 
     fun canRequestPackageInstalls(context: Context): Boolean {
@@ -435,13 +545,24 @@ object AppUpdateManager {
             if (!file.isFile) return@forEach
             val name = file.name
             val expired = now - file.lastModified() > STALE_APK_MAX_AGE_MS
-            val isPart = name.endsWith(".part")
-            val versionMatch = Regex("^EchoFlow-(.+)\\.apk$").find(name)?.groupValues?.getOrNull(1)
+            val versionMatch = Regex("^EchoFlow-(.+)\\.apk(?:\\.part)?$").find(name)?.groupValues?.getOrNull(1)
             val isAlreadyInstalled = versionMatch != null &&
                 VersionComparator.compare(versionMatch, currentVersionName) <= 0
-            if (isPart || expired || isAlreadyInstalled) {
+            if (expired || isAlreadyInstalled) {
                 runCatching { file.delete() }
             }
+        }
+    }
+
+    fun buildDiagnosticSummary(context: Context): String {
+        val asrReady = if (OfflineModelManager.isAsrReady(context)) "就绪" else "未下载"
+        val ttsReady = if (OfflineModelManager.isKokoroReady(context)) "就绪" else "未下载"
+        return buildString {
+            appendLine("EchoFlow 诊断信息")
+            appendLine("版本：v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            appendLine("设备：${Build.MANUFACTURER} ${Build.MODEL}")
+            appendLine("系统：Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+            append("模型：ASR=$asrReady · Kokoro=$ttsReady")
         }
     }
 

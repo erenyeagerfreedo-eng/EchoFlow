@@ -13,6 +13,12 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "echoflow_settings")
 
@@ -118,6 +124,65 @@ enum class HomeStyle(val id: String, val label: String) {
     }
 }
 
+/** 纯 Kotlin 断点续播位置表（LRU 上限 100 条，JVM 可直接单测） */
+object PlaybackPositionStore {
+    private const val MAX_ENTRIES = 100
+
+    fun parse(rawJson: String): LinkedHashMap<String, Long> {
+        val map = LinkedHashMap<String, Long>()
+        if (rawJson.isBlank()) return map
+        runCatching {
+            val obj = Json.parseToJsonElement(rawJson).jsonObject
+            for ((k, v) in obj) {
+                val pos = v.jsonPrimitive.longOrNull ?: continue
+                if (k.isNotBlank() && pos >= 0L) {
+                    map[k] = pos
+                }
+            }
+        }
+        return map
+    }
+
+    fun get(rawJson: String, key: String): Long {
+        if (key.isBlank()) return 0L
+        return parse(rawJson)[key] ?: 0L
+    }
+
+    fun upsert(rawJson: String, key: String, positionMs: Long): String {
+        val cleanKey = key.trim()
+        if (cleanKey.isEmpty()) return rawJson.ifBlank { "{}" }
+        val map = parse(rawJson)
+        map.remove(cleanKey)
+        map[cleanKey] = positionMs.coerceAtLeast(0L)
+        while (map.size > MAX_ENTRIES) {
+            val firstKey = map.entries.firstOrNull()?.key ?: break
+            map.remove(firstKey)
+        }
+        return serialize(map)
+    }
+
+    fun remove(rawJson: String, key: String): String {
+        val map = parse(rawJson)
+        map.remove(key.trim())
+        return serialize(map)
+    }
+
+    fun formatTimestamp(ms: Long): String {
+        val totalSec = (ms / 1000L).coerceAtLeast(0L)
+        val m = totalSec / 60L
+        val s = totalSec % 60L
+        return String.format("%02d:%02d", m, s)
+    }
+
+    private fun serialize(map: Map<String, Long>): String {
+        return buildJsonObject {
+            for ((k, v) in map) {
+                put(k, v)
+            }
+        }.toString()
+    }
+}
+
 data class AppSettings(
     val apiPreset: String = ApiPreset.BAILIAN.id,
     val baseUrl: String = ApiPreset.BAILIAN.defaultBaseUrl,
@@ -148,6 +213,9 @@ data class AppSettings(
     val podcastTopic: String = "科技与日常",
     val hasSeenApiOnboarding: Boolean = false,
     val playedEpisodeUrls: Set<String> = emptySet(),
+    val favoriteFeedIds: Set<String> = emptySet(),
+    val episodePositionsJson: String = "{}",
+    val hasDismissedModelPrompt: Boolean = false,
     val ignoredUpdateVersion: String = "",
     val lastUpdateCheckMs: Long = 0L
 ) {
@@ -192,6 +260,9 @@ class SettingsRepository(private val context: Context) {
         val PODCAST_TOPIC = stringPreferencesKey("podcast_topic")
         val HAS_SEEN_API_ONBOARDING = booleanPreferencesKey("has_seen_api_onboarding")
         val PLAYED_EPISODE_URLS = stringSetPreferencesKey("played_episode_urls")
+        val FAVORITE_FEED_IDS = stringSetPreferencesKey("favorite_feed_ids")
+        val EPISODE_POSITIONS_JSON = stringPreferencesKey("episode_positions_json")
+        val HAS_DISMISSED_MODEL_PROMPT = booleanPreferencesKey("has_dismissed_model_prompt")
         val IGNORED_UPDATE_VERSION = stringPreferencesKey("ignored_update_version")
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
     }
@@ -227,6 +298,9 @@ class SettingsRepository(private val context: Context) {
             podcastTopic = prefs[Keys.PODCAST_TOPIC] ?: "科技与日常",
             hasSeenApiOnboarding = prefs[Keys.HAS_SEEN_API_ONBOARDING] ?: false,
             playedEpisodeUrls = prefs[Keys.PLAYED_EPISODE_URLS] ?: emptySet(),
+            favoriteFeedIds = prefs[Keys.FAVORITE_FEED_IDS] ?: emptySet(),
+            episodePositionsJson = prefs[Keys.EPISODE_POSITIONS_JSON] ?: "{}",
+            hasDismissedModelPrompt = prefs[Keys.HAS_DISMISSED_MODEL_PROMPT] ?: false,
             ignoredUpdateVersion = prefs[Keys.IGNORED_UPDATE_VERSION] ?: "",
             lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L
         )
@@ -382,5 +456,37 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setLastUpdateCheckMs(ms: Long) {
         context.dataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = ms }
+    }
+
+    suspend fun toggleFavoriteFeed(feedId: String) {
+        val clean = feedId.trim()
+        if (clean.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val next = (prefs[Keys.FAVORITE_FEED_IDS] ?: emptySet()).toMutableSet()
+            if (!next.add(clean)) next.remove(clean)
+            prefs[Keys.FAVORITE_FEED_IDS] = next
+        }
+    }
+
+    suspend fun saveEpisodePosition(source: String, positionMs: Long) {
+        val clean = source.trim()
+        if (clean.isEmpty() || positionMs < 3_000L) return
+        context.dataStore.edit { prefs ->
+            val cur = prefs[Keys.EPISODE_POSITIONS_JSON] ?: "{}"
+            prefs[Keys.EPISODE_POSITIONS_JSON] = PlaybackPositionStore.upsert(cur, clean, positionMs)
+        }
+    }
+
+    suspend fun clearEpisodePosition(source: String) {
+        val clean = source.trim()
+        if (clean.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val cur = prefs[Keys.EPISODE_POSITIONS_JSON] ?: "{}"
+            prefs[Keys.EPISODE_POSITIONS_JSON] = PlaybackPositionStore.remove(cur, clean)
+        }
+    }
+
+    suspend fun markModelPromptDismissed() {
+        context.dataStore.edit { it[Keys.HAS_DISMISSED_MODEL_PROMPT] = true }
     }
 }

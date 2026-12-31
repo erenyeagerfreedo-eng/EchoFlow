@@ -44,7 +44,24 @@ class AppUpdateManagerTest {
         assertEquals(30, info.versionCode)
         assertEquals(329144760L, info.sizeBytes)
         assertEquals(2, info.mirrorPrefixes.size)
+        assertEquals(2, info.modelMirrors.size)
         assertTrue(info.notes.contains("检查更新"))
+    }
+
+    @Test
+    fun parseLatestJsonReadsOptionalModelMirrors() {
+        val raw = """
+            {
+              "versionName": "2.2.0",
+              "versionCode": 31,
+              "apkUrl": "https://github.com/erenyeagerfreedo-eng/EchoFlow/releases/download/v2.2.0/EchoFlow-v2.2.0.apk",
+              "mirrorPrefixes": ["https://a.example/"],
+              "modelMirrors": ["https://m.example/"]
+            }
+        """.trimIndent()
+        val info = AppUpdateManager.parseLatestJson(raw)!!
+        assertEquals(listOf("https://a.example/"), info.mirrorPrefixes)
+        assertEquals(listOf("https://m.example/"), info.modelMirrors)
     }
 
     @Test

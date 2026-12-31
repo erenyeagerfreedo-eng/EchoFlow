@@ -42,6 +42,7 @@ import com.echoflow.app.data.local.VocabCardEntity
 import com.echoflow.app.data.podcast.RssPodcastClient
 import com.echoflow.app.data.podcast.RssXmlParser
 import com.echoflow.app.data.remote.AiApiClient
+import com.echoflow.app.data.settings.PlaybackPositionStore
 import com.echoflow.app.data.settings.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -88,7 +89,8 @@ data class PlaybackSnapshot(
     val errorMessage: String? = null,
     val revealedSegIndices: Set<Int> = emptySet(),
     val bilingualMode: Boolean = true,
-    val companionStatus: String? = null
+    val companionStatus: String? = null,
+    val hasBilingualTranscript: Boolean = false
 )
 
 object EchoPlaybackBus {
@@ -131,6 +133,7 @@ class EchoPlaybackService : Service() {
     private var cachedCoverKey: String = ""
     private var playQueue: List<AudioEntryEntity> = emptyList()
     private var markedPlayedSource: String? = null
+    private var lastSavedPosAtMs: Long = 0L
     private var segments: List<TranscriptSegment> = emptyList()
     private val tracker = HonestPlaybackTracker()
     private var lastTickMs: Long = 0L
@@ -347,6 +350,7 @@ class EchoPlaybackService : Service() {
                 durationMs = durationFallback.coerceAtLeast(1000),
                 speed = initialSpeed,
                 bilingualMode = savedBilingual,
+                hasBilingualTranscript = hasBilingualTranscript,
                 companionStatus = if (savedBilingual && !hasBilingualTranscript) "缓存并生成双语后开启精准伴听" else null
             )
         }
@@ -419,24 +423,49 @@ class EchoPlaybackService : Service() {
                         EchoPlaybackBus.update { it.copy(isLoading = false, durationMs = dur, errorMessage = null) }
                         updateMetadata()
                         if (requestAudioFocus()) {
-                            try {
-                                ready.start()
-                                applyPlayerSpeed(ready, initialSpeed)
-                                EchoPlaybackBus.update { it.copy(isPlaying = true) }
-                                startTicker()
-                                // 起播后再延迟 1.2s 启动流式缓存，避免抢占首帧带宽
-                                serviceScope.launch {
-                                    delay(1200L)
-                                    if (EchoPlaybackBus.state.value.audioSource == source) {
-                                        startAutoBackgroundCache(source)
-                                    }
+                            serviceScope.launch {
+                                val savedPos = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val jsonPos = SettingsRepository(applicationContext).settingsFlow.first().episodePositionsJson
+                                        PlaybackPositionStore.get(jsonPos, source)
+                                    }.getOrDefault(0L)
                                 }
-                            } catch (e: Exception) {
-                                EchoPlaybackBus.update { it.copy(isPlaying = false, errorMessage = e.message) }
+                                val resumeMs = if (savedPos in 5_000L..(dur - 15_000L).coerceAtLeast(5_000L)) savedPos.toInt() else 0
+                                try {
+                                    if (resumeMs > 0) {
+                                        ready.seekTo(resumeMs)
+                                        val ts = PlaybackPositionStore.formatTimestamp(resumeMs.toLong())
+                                        EchoPlaybackBus.update {
+                                            it.copy(positionMs = resumeMs, companionStatus = "已从 $ts 续播")
+                                        }
+                                        launch {
+                                            delay(2400L)
+                                            if (EchoPlaybackBus.state.value.companionStatus == "已从 $ts 续播") {
+                                                EchoPlaybackBus.update { it.copy(companionStatus = null) }
+                                            }
+                                        }
+                                    }
+                                    ready.start()
+                                    applyPlayerSpeed(ready, initialSpeed)
+                                    EchoPlaybackBus.update { it.copy(isPlaying = true) }
+                                    startTicker()
+                                    // 起播后再延迟 1.2s 启动流式缓存，避免抢占首帧带宽
+                                    launch {
+                                        delay(1200L)
+                                        if (EchoPlaybackBus.state.value.audioSource == source) {
+                                            startAutoBackgroundCache(source)
+                                        }
+                                    }
+                                } catch (e: Exception) {
+                                    EchoPlaybackBus.update { it.copy(isPlaying = false, errorMessage = e.message) }
+                                }
+                                updateSessionState()
+                                updateNotification()
                             }
+                        } else {
+                            updateSessionState()
+                            updateNotification()
                         }
-                        updateSessionState()
-                        updateNotification()
                     }
                     setOnCompletionListener {
                         val snap = EchoPlaybackBus.state.value
@@ -455,7 +484,11 @@ class EchoPlaybackService : Service() {
                             val finishedSrc = snap.audioSource
                             if (finishedSrc.isNotBlank()) {
                                 serviceScope.launch(Dispatchers.IO) {
-                                    runCatching { SettingsRepository(applicationContext).markEpisodePlayed(finishedSrc) }
+                                    runCatching {
+                                        val repo = SettingsRepository(applicationContext)
+                                        repo.markEpisodePlayed(finishedSrc)
+                                        repo.clearEpisodePosition(finishedSrc)
+                                    }
                                 }
                             }
                             playNextInQueue(finishedSrc)
@@ -521,7 +554,19 @@ class EchoPlaybackService : Service() {
         }
     }
 
+    private fun persistCurrentPositionNow() {
+        val snap = EchoPlaybackBus.state.value
+        val src = snap.audioSource
+        if (src.isBlank() || snap.durationMs <= 15_000) return
+        val pos = runCatching { mediaPlayer?.currentPosition }.getOrNull() ?: snap.positionMs
+        if (pos < 5_000 || pos >= snap.durationMs - 15_000) return
+        serviceScope.launch(Dispatchers.IO) {
+            runCatching { SettingsRepository(applicationContext).saveEpisodePosition(src, pos.toLong()) }
+        }
+    }
+
     private fun pausePlayback() {
+        persistCurrentPositionNow()
         sandwichJob?.cancel()
         companionJob?.cancel()
         tickerJob?.cancel()
@@ -808,6 +853,14 @@ class EchoPlaybackService : Service() {
                         EchoPlaybackBus.update { it.copy(companionStatus = "缓存并生成双语后开启精准伴听") }
                     }
                     val now = System.currentTimeMillis()
+                    if (now - lastSavedPosAtMs >= 8_000L && snap.audioSource.isNotBlank() && pos in 5_000..(dur - 15_000).coerceAtLeast(5_000)) {
+                        lastSavedPosAtMs = now
+                        val src = snap.audioSource
+                        val posLong = pos.toLong()
+                        launch(Dispatchers.IO) {
+                            runCatching { SettingsRepository(applicationContext).saveEpisodePosition(src, posLong) }
+                        }
+                    }
                     val deltaSec = tracker.recordElapsedMs(now - lastTickMs)
                     lastTickMs = now
                     if (deltaSec > 0) {
@@ -997,6 +1050,7 @@ class EchoPlaybackService : Service() {
     }
 
     private fun stopAndTeardown() {
+        persistCurrentPositionNow()
         prepareTimeoutJob?.cancel()
         sandwichJob?.cancel()
         companionJob?.cancel()

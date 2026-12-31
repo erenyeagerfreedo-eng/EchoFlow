@@ -1,13 +1,17 @@
 {
-  "versionName": "2.1.1",
-  "versionCode": 30,
-  "title": "EchoFlow v2.1.1",
-  "notes": "- 新增零成本应用内检查更新（启动静默检查 / 设置页手动检查）\n- 支持国内镜像热切换、流式进度条下载与 PK 包头校验\n- 覆盖安装完整保留本地词库、统计、API Key 与设置\n- 启动自动清理 cacheDir/updates/ 旧安装包与残留分片",
-  "apkUrl": "https://github.com/erenyeagerfreedo-eng/EchoFlow/releases/download/v2.1.1/EchoFlow-v2.1.1.apk",
-  "sizeBytes": 329275904,
+  "versionName": "2.2.0",
+  "versionCode": 31,
+  "title": "EchoFlow v2.2.0",
+  "notes": "- APK 瘦身 65%（314 MB → 110 MB），离线语音包改为首次按需下载且升级永不重复下载\n- 更新与模型下载全部升级支持 HTTP Range 断点续传\n- 单集播放自动精确断点续播，播客节目支持左上角星标置顶\n- 在线播客开启「中英伴听」自动弹出「一键缓存并去生成」引导\n- 设置页新增「本地备份（导出/恢复）」「离线语音包」「复制诊断信息」与阿里云百炼直达链接\n- 个人复盘新增通勤「盲听模式」，拍立得小组件自动轮播往日生词",
+  "apkUrl": "https://github.com/erenyeagerfreedo-eng/EchoFlow/releases/download/v2.2.0/EchoFlow-v2.2.0.apk",
+  "sizeBytes": 115062079,
   "mirrorPrefixes": [
     "https://gh.catmak.name/",
     "https://ghproxy.net/"
   ],
-  "publishedAt": "2026-12-31T12:56:00Z"
+  "modelMirrors": [
+    "https://gh.catmak.name/",
+    "https://ghproxy.net/"
+  ],
+  "publishedAt": "2026-12-31T13:32:00Z"
 }

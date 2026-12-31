@@ -14,8 +14,8 @@ android {
         applicationId = "com.echoflow.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 30
-        versionName = "2.1.1"
+        versionCode = 31
+        versionName = "2.2.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

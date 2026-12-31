@@ -53,6 +53,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay5
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -99,6 +101,7 @@ import com.echoflow.app.data.podcast.PodcastFeed
 import com.echoflow.app.data.podcast.RssEpisode
 import com.echoflow.app.data.podcast.RssPodcastClient
 import com.echoflow.app.data.settings.AppSettings
+import com.echoflow.app.data.settings.PlaybackPositionStore
 import com.echoflow.app.data.settings.SettingsRepository
 import com.echoflow.app.service.EchoPlaybackBus
 import com.echoflow.app.service.EchoPlaybackService
@@ -447,7 +450,7 @@ fun ListenHubScreen(
                                 },
                                 label = "cat_carousel_motion"
                             ) { (cat, isSearch) ->
-                                val feedsNow = remember(cat, isSearch, appleResults, searchQuery, settings.listeningLevel, globalReachable, settings.podcastProxyUrl) {
+                                val feedsNow = remember(cat, isSearch, appleResults, searchQuery, settings.listeningLevel, globalReachable, settings.podcastProxyUrl, settings.favoriteFeedIds) {
                                     val base = if (isSearch) appleResults else RssPodcastClient.feedsSortedForUser(
                                         category = cat,
                                         listeningLevelId = settings.listeningLevel,
@@ -455,7 +458,8 @@ fun ListenHubScreen(
                                         proxyBase = settings.podcastProxyUrl
                                     )
                                     val q = searchQuery.trim().lowercase()
-                                    if (q.isEmpty()) base else base.filter { it.name.lowercase().contains(q) || it.level.lowercase().contains(q) }
+                                    val filtered = if (q.isEmpty()) base else base.filter { it.name.lowercase().contains(q) || it.level.lowercase().contains(q) }
+                                    filtered.sortedByDescending { settings.favoriteFeedIds.contains(it.id) }
                                 }
                                 val headerText = if (isSearch) "搜索结果 · ${feedsNow.size}" else ""
 
@@ -516,6 +520,27 @@ fun ListenHubScreen(
                                                         artworkUrl = artworkMap[feed.name] ?: feed.artworkUrl,
                                                         modifier = Modifier.fillMaxSize()
                                                     )
+                                                    val isFav = settings.favoriteFeedIds.contains(feed.id)
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopStart)
+                                                            .padding(7.dp)
+                                                            .size(26.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color.Black.copy(alpha = if (isFav) 0.56f else 0.30f))
+                                                            .clickable {
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                scope.launch { settingsRepo.toggleFavoriteFeed(feed.id) }
+                                                            },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                                            contentDescription = if (isFav) "取消置顶" else "置顶节目",
+                                                            tint = if (isFav) Color(0xFFFFD166) else Color.White.copy(alpha = 0.85f),
+                                                            modifier = Modifier.size(15.dp)
+                                                        )
+                                                    }
                                                     if (!feed.domesticDirect && !globalReachable && settings.podcastProxyUrl.isBlank()) {
                                                         Text(
                                                             text = "需加速",
@@ -741,7 +766,9 @@ fun ListenHubScreen(
                                                                         maxLines = 1
                                                                     )
                                                                 }
-                                                                Text(ep.description.ifBlank { ep.pubDate }, color = colors.muted, fontSize = 12.sp, maxLines = 1)
+                                                                val savedPos = PlaybackPositionStore.get(settings.episodePositionsJson, ep.audioUrl)
+                                                                val resumePrefix = if (!isPlayed && savedPos >= 10_000L) "续播 ${PlaybackPositionStore.formatTimestamp(savedPos)} · " else ""
+                                                                Text(resumePrefix + ep.description.ifBlank { ep.pubDate }, color = colors.muted, fontSize = 12.sp, maxLines = 1)
                                                             }
                                                             // 4 态缓存图标：未缓存云朵 / 下载中百分比进度环 / 已缓存实心勾 / 失败重试
                                                             val cachedLocalEntry = audioEntries.firstOrNull { saved ->

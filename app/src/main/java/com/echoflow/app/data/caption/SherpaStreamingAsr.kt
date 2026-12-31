@@ -1,6 +1,7 @@
 package com.echoflow.app.data.caption
 
 import android.content.Context
+import com.echoflow.app.data.audio.OfflineModelManager
 import com.k2fsa.sherpa.onnx.EndpointConfig
 import com.k2fsa.sherpa.onnx.EndpointRule
 import com.k2fsa.sherpa.onnx.FeatureConfig
@@ -24,14 +25,20 @@ class SherpaStreamingAsr(context: Context, private val sampleRate: Int = 16000) 
     private var floatBuf = FloatArray(1600)
 
     init {
+        val useFilesDir = OfflineModelManager.isAsrReady(context)
+        val hasBundled = !useFilesDir && OfflineModelManager.hasBundledAsset(context, "asr-en", "encoder.int8.onnx")
+        if (!useFilesDir && !hasBundled) {
+            throw IllegalStateException("请先在设置中下载离线英文字幕识别包（约 36 MB）")
+        }
+        val baseDir = if (useFilesDir) OfflineModelManager.asrDir(context).absolutePath else "asr-en"
         val transducer = OnlineTransducerModelConfig(
-            encoder = "asr-en/encoder.int8.onnx",
-            decoder = "asr-en/decoder.int8.onnx",
-            joiner = "asr-en/joiner.int8.onnx"
+            encoder = "$baseDir/encoder.int8.onnx",
+            decoder = "$baseDir/decoder.int8.onnx",
+            joiner = "$baseDir/joiner.int8.onnx"
         )
         val modelConfig = OnlineModelConfig().apply {
             this.transducer = transducer
-            this.tokens = "asr-en/tokens.txt"
+            this.tokens = "$baseDir/tokens.txt"
             this.numThreads = 2
             this.debug = false
             this.provider = "cpu"
@@ -54,7 +61,10 @@ class SherpaStreamingAsr(context: Context, private val sampleRate: Int = 16000) 
             this.enableEndpoint = true
             this.decodingMethod = "greedy_search"
         }
-        recognizer = OnlineRecognizer(assetManager = context.assets, config = config)
+        recognizer = OnlineRecognizer(
+            assetManager = if (useFilesDir) null else context.assets,
+            config = config
+        )
         stream = recognizer.createStream("")
     }
 

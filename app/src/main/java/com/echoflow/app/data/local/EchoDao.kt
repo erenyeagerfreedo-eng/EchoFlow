@@ -28,6 +28,9 @@ interface EchoDao {
     @Query("SELECT * FROM photo_snaps ORDER BY createdAt DESC LIMIT 1")
     suspend fun getLatestPhotoSnap(): PhotoSnapEntity?
 
+    @Query("SELECT * FROM photo_snaps ORDER BY createdAt DESC LIMIT :limit")
+    suspend fun getRecentPhotoSnaps(limit: Int = 20): List<PhotoSnapEntity>
+
     @Insert
     suspend fun insertPhotoSnap(snap: PhotoSnapEntity): Long
 
@@ -92,6 +95,9 @@ interface EchoDao {
 
     @Query("SELECT * FROM vocab_cards WHERE nextReviewAt <= :nowMs ORDER BY nextReviewAt ASC LIMIT :limit")
     suspend fun getDueVocabOnce(nowMs: Long, limit: Int = 6): List<VocabCardEntity>
+
+    @Query("SELECT * FROM vocab_cards WHERE photoSnapId IS NOT NULL ORDER BY nextReviewAt ASC, createdAt DESC LIMIT :limit")
+    suspend fun getAllPhotoVocabOnce(limit: Int = 60): List<VocabCardEntity>
 
     // Daily Activity
     @Query("SELECT * FROM daily_activity ORDER BY dateKey DESC LIMIT 90")

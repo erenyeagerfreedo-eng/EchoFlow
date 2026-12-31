@@ -47,12 +47,25 @@ import kotlin.math.max
 class PolaroidWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val dao = EchoDatabase.getInstance(context).echoDao()
-        val snap = dao.getLatestPhotoSnap()
-        val topCard = snap?.let { dao.getVocabForPhoto(it.id).firstOrNull() }
+        val now = System.currentTimeMillis()
+        val dayMs = 24L * 60L * 60L * 1000L
+        val allPhotoVocab = dao.getAllPhotoVocabOnce(60)
+        // 优先轮播 1~7 天内或已到期需要回顾的拍立得生词，每 4 小时自动切换一张
+        val reviewCandidates = allPhotoVocab.filter { card ->
+            card.nextReviewAt <= now || (now - card.createdAt) in dayMs..(7L * dayMs)
+        }.ifEmpty { allPhotoVocab }
+        val slot = (now / (4L * 60L * 60L * 1000L)).toInt()
+        val pickedCard = if (reviewCandidates.isNotEmpty()) {
+            reviewCandidates[kotlin.math.abs(slot) % reviewCandidates.size]
+        } else null
+        val snap = pickedCard?.photoSnapId?.let { dao.getPhotoSnapById(it) } ?: dao.getLatestPhotoSnap()
+        val topCard = pickedCard ?: snap?.let { dao.getVocabForPhoto(it.id).firstOrNull() }
         val thumbBitmap = snap?.imagePath?.let { loadDownsampledBitmap(it, 340) }
-        val dateStr = snap?.createdAt?.let {
+        val isReviewThrowback = snap != null && (now - snap.createdAt) >= dayMs
+        val rawDate = snap?.createdAt?.let {
             SimpleDateFormat("MMM dd", Locale.US).format(Date(it)).uppercase(Locale.US)
         } ?: "POLAROID"
+        val dateStr = if (isReviewThrowback) "回顾 · $rawDate" else rawDate
 
         provideContent {
             PolaroidWidgetContent(
