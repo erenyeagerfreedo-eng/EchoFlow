@@ -34,6 +34,7 @@ import com.echoflow.app.data.audio.ChineseVoiceSpeaker
 import com.echoflow.app.data.audio.HonestPlaybackTracker
 import com.echoflow.app.data.caption.AudioSliceTranscriber
 import com.echoflow.app.data.caption.LiveTranslator
+import com.echoflow.app.data.caption.SandwichWindowSelector
 import com.echoflow.app.data.caption.TranscriptSegment
 import com.echoflow.app.data.local.AudioEntryEntity
 import com.echoflow.app.data.local.DailyActivityEntity
@@ -805,36 +806,42 @@ class EchoPlaybackService : Service() {
     }
 
     /**
-     * 修复版精准三明治救场：
-     * - 始终读取播放器真实 currentPosition（有字幕回到当前句开头，无字幕精确回退 5.5 秒，绝不跳回 0 秒）
-     * - 严格按真实句长 ÷ 0.75 完整放完慢速，不腰斩句子
-     * - 自动读取本地缓存文件或随播静默缓存切片转写+翻译，告别“需要离线缓存”
+     * 全面升级版精准三明治救场：
+     * - 入口立即刹停旧中文语音并递增 seekEpoch，彻底杜绝叠音与旧伴读拉回
+     * - 反应延迟感知窗口（刚过句首 900ms 自动回到真正没听懂的上一句；无字幕紧凑回退 3.8s）
+     * - 实测 currentPosition 到句尾即停，绝不截半句也不拖泥带水
+     * - 阶段 2 动态超时防叠音，未缓存优先 AI 润色完整准确翻译，并去重标星生词
+     * - finally 必恢复原倍速并同步 lastCompanionSegIdx，防止中途取消卡死 0.75x 或重复念同一句
      */
     private fun triggerSandwichInternal() {
         val mp = mediaPlayer ?: return
+        seekEpoch++
         sandwichJob?.cancel()
+        sandwichJob = null
         companionJob?.cancel()
+        companionJob = null
+        preSynthJob?.cancel()
+        preSynthJob = null
+        chineseSpeaker?.stop()
+        runCatching { (application as? EchoApplication)?.tts?.stop() }
         EchoPlaybackBus.update { it.copy(companionStatus = null) }
-        sandwichJob = serviceScope.launch {
-            val snap = EchoPlaybackBus.state.value
-            val curPosMs = runCatching { mp.currentPosition }.getOrNull() ?: snap.positionMs
-            val segIdx = if (segments.isNotEmpty()) {
-                val found = segments.indexOfLast { it.startMs <= curPosMs + 250L }
-                if (found >= 0) found else 0
-            } else -1
-            val seg = segments.getOrNull(segIdx)
-            val startMs = seg?.startMs?.toInt() ?: (curPosMs - 5500).coerceAtLeast(0)
-            val segDuration = if (seg != null) {
-                (seg.endMs - seg.startMs).coerceIn(2200L, 9500L)
-            } else {
-                5500L
-            }
-            val localPath = when {
-                snap.audioSource.startsWith("/") && File(snap.audioSource).exists() -> snap.audioSource
-                cachedLocalFile?.exists() == true -> cachedLocalFile?.absolutePath
-                else -> null
-            }
 
+        val snap = EchoPlaybackBus.state.value
+        val originalSpeed = snap.speed.coerceIn(0.6f, 1.4f)
+        val curPosMs = runCatching { mp.currentPosition }.getOrNull() ?: snap.positionMs
+        val window = SandwichWindowSelector.selectTargetWindow(segments, curPosMs.toLong())
+        val segIdx = window.segIdx
+        val seg = segments.getOrNull(segIdx)
+        val startMs = window.startMs.toInt()
+        val targetEndMs = window.endMs.toInt()
+        val segDuration = (window.endMs - window.startMs).coerceIn(1_500L, 8_000L)
+        val localPath = when {
+            snap.audioSource.startsWith("/") && File(snap.audioSource).exists() -> snap.audioSource
+            cachedLocalFile?.exists() == true -> cachedLocalFile?.absolutePath
+            else -> null
+        }
+
+        sandwichJob = serviceScope.launch {
             val zhDeferred = serviceScope.async(Dispatchers.IO) {
                 if (seg != null && seg.zh.isNotBlank()) {
                     return@async Pair(seg.en, seg.zh)
@@ -842,9 +849,10 @@ class EchoPlaybackService : Service() {
                 val dao = EchoDatabase.getInstance(applicationContext).echoDao()
                 val settingsRepo = SettingsRepository(applicationContext)
                 val settings = runCatching { settingsRepo.settingsFlow.first() }.getOrNull()
-                val translator = LiveTranslator(AiApiClient(dao, settingsRepo))
+                val apiClient = AiApiClient(dao, settingsRepo)
+                val translator = LiveTranslator(apiClient)
                 try {
-                    val sourceEn = when {
+                    val rawEn = when {
                         seg != null && seg.en.isNotBlank() -> seg.en
                         localPath != null ->
                             AudioSliceTranscriber.transcribeSlice(
@@ -854,94 +862,146 @@ class EchoPlaybackService : Service() {
                                 durationMs = segDuration
                             )
                         else -> ""
-                    }
-                    if (sourceEn.isBlank()) {
+                    }.trim()
+                    if (rawEn.isBlank()) {
                         Pair("", "")
                     } else {
-                        val zh = if (settings != null) {
-                            translator.translate(settings, sourceEn)
-                        } else {
-                            translator.translateOffline(sourceEn).orEmpty()
+                        var cleanEn = rawEn
+                        var zh = ""
+                        if (settings != null && settings.hasTextKey()) {
+                            val aiPair = apiClient.polishAndTranslateBatch(settings, listOf(rawEn))
+                                .getOrNull()
+                                ?.firstOrNull()
+                            if (aiPair != null) {
+                                if (aiPair.first.isNotBlank()) cleanEn = aiPair.first.trim()
+                                zh = aiPair.second.trim()
+                            }
+                        }
+                        if (zh.isBlank()) {
+                            zh = if (settings != null) {
+                                translator.translate(settings, cleanEn)
+                            } else {
+                                translator.translateOffline(cleanEn).orEmpty()
+                            }.trim()
                         }
                         try {
-                            dao.insertVocabCards(
-                                listOf(
-                                    VocabCardEntity(
-                                        sourceType = "GRABBED",
-                                        word = sourceEn.take(44),
-                                        ipa = "",
-                                        zhMeaning = zh.ifBlank { "来自耳机三明治标星" },
-                                        exampleEn = sourceEn,
-                                        exampleZh = zh,
-                                        isStarred = true
+                            if (dao.countVocabByExample(cleanEn) == 0) {
+                                dao.insertVocabCards(
+                                    listOf(
+                                        VocabCardEntity(
+                                            sourceType = "GRABBED",
+                                            word = cleanEn.take(44),
+                                            ipa = "",
+                                            zhMeaning = zh.ifBlank { "来自耳机三明治标星" },
+                                            exampleEn = cleanEn,
+                                            exampleZh = zh,
+                                            isStarred = true
+                                        )
                                     )
                                 )
-                            )
+                            }
                         } catch (_: Exception) {}
-                        Pair(sourceEn, zh)
+                        Pair(cleanEn, zh)
                     }
                 } finally {
                     translator.close()
                 }
             }
 
-            if (!requestAudioFocus()) return@launch
-            EchoPlaybackBus.update { it.copy(sandwichStatus = "三明治 1/3 · 0.75x 慢速") }
-            updateNotification()
-            try {
-                mp.seekTo(startMs)
-                mp.start()
-                applyPlayerSpeed(mp, 0.75f)
-                EchoPlaybackBus.update { it.copy(isPlaying = true, activeSegIdx = if (segIdx >= 0) segIdx else it.activeSegIdx) }
-                startTicker()
-                updateSessionState()
-            } catch (_: Exception) {}
-            // 严格等待真实慢速时长放完，不腰斩
-            delay((segDuration / 0.75f).toLong().coerceIn(2800L, 11500L))
-
-            try { mp.pause() } catch (_: Exception) {}
-            val resolved = withTimeoutOrNull(4500L) { zhDeferred.await() } ?: Pair("", "")
-            val zhText = resolved.second.trim()
-            if (zhText.isNotBlank()) {
-                EchoPlaybackBus.update {
-                    val revealed = if (seg != null && segIdx >= 0) it.revealedSegIndices + segIdx else it.revealedSegIndices
-                    it.copy(
-                        isPlaying = false,
-                        sandwichStatus = "三明治 2/3 · $zhText",
-                        revealedSegIndices = revealed
-                    )
+            suspend fun waitUntilPositionOrCap(endPosMs: Int, maxWaitMs: Long) {
+                var elapsed = 0L
+                while (isActive && elapsed < maxWaitMs) {
+                    delay(50L)
+                    elapsed += 50L
+                    if (elapsed >= 450L) {
+                        val pos = runCatching { mp.currentPosition }.getOrDefault(0)
+                        val playing = runCatching { mp.isPlaying }.getOrDefault(false)
+                        if (pos >= endPosMs - 40 || !playing) break
+                    }
                 }
-                updateSessionState()
-                updateNotification()
-                speakChineseHelper(zhText)
-            } else {
-                EchoPlaybackBus.update {
-                    val revealed = if (seg != null && segIdx >= 0) it.revealedSegIndices + segIdx else it.revealedSegIndices
-                    it.copy(
-                        isPlaying = false,
-                        sandwichStatus = "三明治 2/3 · 正在缓存音频",
-                        revealedSegIndices = revealed
-                    )
-                }
-                updateSessionState()
-                updateNotification()
-                delay(700L)
             }
 
-            EchoPlaybackBus.update { it.copy(sandwichStatus = "三明治 3/3 · 原速复听") }
-            updateNotification()
+            if (!requestAudioFocus()) return@launch
+            var completedPhase3 = false
             try {
-                mp.seekTo(startMs)
-                mp.start()
-                applyPlayerSpeed(mp, snap.speed)
-                EchoPlaybackBus.update { it.copy(isPlaying = true) }
-                startTicker()
-                updateSessionState()
-            } catch (_: Exception) {}
-            delay((segDuration / snap.speed.coerceIn(0.6f, 1.4f)).toLong().coerceIn(2000L, 8500L))
+                // Phase 1: 0.75x 慢速重听当前句
+                EchoPlaybackBus.update { it.copy(sandwichStatus = "三明治 1/3 · 0.75x 慢速") }
+                updateNotification()
+                try {
+                    mp.seekTo(startMs)
+                    mp.start()
+                    applyPlayerSpeed(mp, 0.75f)
+                    EchoPlaybackBus.update {
+                        it.copy(isPlaying = true, activeSegIdx = if (segIdx >= 0) segIdx else it.activeSegIdx)
+                    }
+                    startTicker()
+                    updateSessionState()
+                } catch (_: Exception) {}
+                waitUntilPositionOrCap(
+                    targetEndMs,
+                    (segDuration / 0.75f).toLong().coerceIn(2_400L, 11_000L) + 600L
+                )
 
-            EchoPlaybackBus.update { it.copy(sandwichStatus = null) }
-            updateNotification()
+                // Phase 2: 暂停英文，完整准确播报中文翻译
+                try { mp.pause() } catch (_: Exception) {}
+                delay(150L)
+                val resolved = withTimeoutOrNull(5_500L) { zhDeferred.await() } ?: Pair("", "")
+                val zhText = resolved.second.trim()
+                if (zhText.isNotBlank()) {
+                    EchoPlaybackBus.update {
+                        val revealed = if (seg != null && segIdx >= 0) it.revealedSegIndices + segIdx else it.revealedSegIndices
+                        it.copy(
+                            isPlaying = false,
+                            sandwichStatus = "三明治 2/3 · $zhText",
+                            revealedSegIndices = revealed
+                        )
+                    }
+                    updateSessionState()
+                    updateNotification()
+                    speakChineseHelper(zhText)
+                    delay(180L)
+                } else {
+                    EchoPlaybackBus.update {
+                        val revealed = if (seg != null && segIdx >= 0) it.revealedSegIndices + segIdx else it.revealedSegIndices
+                        it.copy(
+                            isPlaying = false,
+                            sandwichStatus = "三明治 2/3 · 音频缓冲中，稍后再试",
+                            revealedSegIndices = revealed
+                        )
+                    }
+                    updateSessionState()
+                    updateNotification()
+                    delay(700L)
+                }
+
+                // Phase 3: 原速复听强化
+                EchoPlaybackBus.update { it.copy(sandwichStatus = "三明治 3/3 · 原速复听") }
+                updateNotification()
+                try {
+                    mp.seekTo(startMs)
+                    mp.start()
+                    applyPlayerSpeed(mp, originalSpeed)
+                    EchoPlaybackBus.update { it.copy(isPlaying = true) }
+                    startTicker()
+                    updateSessionState()
+                } catch (_: Exception) {}
+                lastCompanionSegIdx = if (segIdx >= 0) segIdx else segments.indexOfLast { it.endMs <= targetEndMs }
+                waitUntilPositionOrCap(
+                    targetEndMs,
+                    (segDuration / originalSpeed).toLong().coerceIn(1_800L, 8_500L) + 600L
+                )
+                completedPhase3 = true
+            } finally {
+                runCatching { applyPlayerSpeed(mp, originalSpeed) }
+                val syncedPos = runCatching { mp.currentPosition }.getOrDefault(targetEndMs)
+                val posIdx = segments.indexOfLast { it.endMs <= syncedPos }
+                lastCompanionSegIdx = maxOf(
+                    lastCompanionSegIdx,
+                    if (completedPhase3 && segIdx >= 0) segIdx else posIdx
+                )
+                EchoPlaybackBus.update { it.copy(sandwichStatus = null) }
+                updateNotification()
+            }
         }
     }
 

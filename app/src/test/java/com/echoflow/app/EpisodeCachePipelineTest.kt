@@ -1,6 +1,8 @@
 package com.echoflow.app
 
+import com.echoflow.app.data.audio.ChineseVoiceSpeaker
 import com.echoflow.app.data.caption.MultiSentenceSplitter
+import com.echoflow.app.data.caption.SandwichWindowSelector
 import com.echoflow.app.data.caption.SilenceValleySnapper
 import com.echoflow.app.data.caption.TranscriptSegment
 import com.echoflow.app.data.caption.TranscriptSegmentMerger
@@ -116,5 +118,40 @@ class EpisodeCachePipelineTest {
         assertEquals(abbrSeg.en, split[0].en)
         assertEquals(mismatchSeg.en, split[1].en)
         assertEquals(mismatchSeg.zh, split[1].zh)
+    }
+
+    @Test
+    fun sandwichWindowSelectorRewindsToPreviousSentenceOnReactionDelay() {
+        val segs = listOf(
+            TranscriptSegment(startMs = 0L, endMs = 3200L, en = "First sentence here.", zh = "第一句。"),
+            TranscriptSegment(startMs = 3300L, endMs = 6800L, en = "Second sentence starts.", zh = "第二句。")
+        )
+        // 刚进第二句 500ms（人类反应延迟） -> 自动回到上一句
+        val wPrev = SandwichWindowSelector.selectTargetWindow(segs, curPosMs = 3800L)
+        assertEquals(0, wPrev.segIdx)
+        assertEquals(0L, wPrev.startMs)
+        assertEquals(3200L, wPrev.endMs)
+
+        // 已经在第二句中段 -> 停留在第二句
+        val wCur = SandwichWindowSelector.selectTargetWindow(segs, curPosMs = 5200L)
+        assertEquals(1, wCur.segIdx)
+        assertEquals(3300L, wCur.startMs)
+        assertEquals(6800L, wCur.endMs)
+
+        // 无字幕在线听 -> 紧凑回退 3.8s
+        val wEmpty = SandwichWindowSelector.selectTargetWindow(emptyList(), curPosMs = 10_000L)
+        assertEquals(-1, wEmpty.segIdx)
+        assertEquals(6200L, wEmpty.startMs)
+        assertEquals(10_000L, wEmpty.endMs)
+    }
+
+    @Test
+    fun chineseSpeechDynamicTimeoutScalesWithTextLength() {
+        val shortMs = ChineseVoiceSpeaker.computeDynamicTimeoutMs("你好")
+        val longMs = ChineseVoiceSpeaker.computeDynamicTimeoutMs("这句话比较长，包含三十多个汉字，用来确保完整朗读不会被过早超时截断叠音。")
+        val hugeMs = ChineseVoiceSpeaker.computeDynamicTimeoutMs("长".repeat(120))
+        assertTrue(shortMs >= 7_500L)
+        assertTrue(longMs > 15_000L)
+        assertEquals(28_000L, hugeMs)
     }
 }

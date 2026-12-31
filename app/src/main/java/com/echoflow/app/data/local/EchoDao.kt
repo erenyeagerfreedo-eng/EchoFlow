@@ -59,6 +59,9 @@ interface EchoDao {
     @Insert
     suspend fun insertVocabCards(cards: List<VocabCardEntity>): List<Long>
 
+    @Query("SELECT COUNT(*) FROM vocab_cards WHERE exampleEn = :exampleEn")
+    suspend fun countVocabByExample(exampleEn: String): Int
+
     @Update
     suspend fun updateVocabCard(card: VocabCardEntity)
 

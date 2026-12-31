@@ -327,6 +327,45 @@ object MultiSentenceSplitter {
     }
 }
 
+data class SandwichWindow(val segIdx: Int, val startMs: Long, val endMs: Long)
+
+/**
+ * 纯 Kotlin 三明治救场窗口选择器（JVM 可直接单元测试）：
+ * - 用户听完一句刚进下一句（0~900ms 反应延迟）时，自动回溯到真正没听懂的上一句；
+ * - 无字幕在线听时默认只截取最近 3.8s，避免快语速脱口秀堆出 2~3 句。
+ */
+object SandwichWindowSelector {
+    fun selectTargetWindow(
+        segments: List<TranscriptSegment>,
+        curPosMs: Long,
+        fallbackDurationMs: Long = 3_800L
+    ): SandwichWindow {
+        if (segments.isEmpty()) {
+            val safePos = curPosMs.coerceAtLeast(0L)
+            val start = (safePos - fallbackDurationMs).coerceAtLeast(0L)
+            val end = maxOf(safePos, start + 1_500L)
+            return SandwichWindow(segIdx = -1, startMs = start, endMs = end)
+        }
+        val curIdx = segments.indexOfLast { it.startMs <= curPosMs + 150L }.coerceAtLeast(0)
+        val curSeg = segments[curIdx]
+        val targetIdx = if (
+            curIdx > 0 &&
+            (curPosMs - curSeg.startMs) in 0L..900L &&
+            (curPosMs - segments[curIdx - 1].endMs) <= 2_200L
+        ) {
+            curIdx - 1
+        } else {
+            curIdx
+        }
+        val target = segments[targetIdx]
+        return SandwichWindow(
+            segIdx = targetIdx,
+            startMs = target.startMs.coerceAtLeast(0L),
+            endMs = target.endMs.coerceAtLeast(target.startMs + 1_200L)
+        )
+    }
+}
+
 /**
  * 常驻单例离线音频识别与精准双语时间轴预处理管线：
  * - 全程连续流式识别（仅开头 reset 一次），保留完整声学上下文，彻底消除 32s/2.5s 拦腰切词
@@ -376,10 +415,10 @@ object AudioSliceTranscriber {
         val file = File(filePath)
         if (!file.exists()) return@withContext ""
         val safeStartMs = startMs.coerceAtLeast(0L)
-        val safeDurMs = durationMs.coerceIn(2500L, 7000L)
+        val safeDurMs = durationMs.coerceIn(2000L, 7000L)
 
         asrMutex.withLock {
-            withTimeoutOrNull(4500L) {
+            withTimeoutOrNull(6500L) {
                 runCatching {
                     val engine = getOrCreateAsr(context)
                     engine.forceReset()

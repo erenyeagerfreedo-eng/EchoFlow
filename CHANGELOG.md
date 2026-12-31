@@ -10,6 +10,29 @@
 
 ---
 
+## [2.2.6] - 2026-12-31
+
+### 三明治救场全面重做、根治中英叠音与口语练习全量修复升级
+
+- **根治中文与后续英文叠音（`ChineseVoiceSpeaker`）**：
+  - 外置引擎（MultiTTS）朗读超时由固定 `7s` 改为按中文字数动态计算（`5.5s + 字数×360ms`，范围 `7.5s~28s`）；
+  - `isSpeaking == false` 必须连续静音约 `800ms`（5 次轮询）才兜底判定结束，彻底杜绝句中逗号换气误判；
+  - 真正超时必先调 `engine.stop()` 刹停，绝不留后台中文和下一句英文叠音。
+- **三明治救场全面重做（`EchoPlaybackService` / `SandwichWindowSelector`）**：
+  - 入口立刻递增 `seekEpoch`、取消伴读/预合成并刹停旧中文语音；
+  - 反应延迟感知窗口：刚进下一句 `0~900ms` 触发时自动回溯到上一句，无字幕在线听紧凑截取最近 `3.8s`；
+  - 阶段 1/3 改为实测 `currentPosition` 到句尾即停，不截半句也不拖泥带水；
+  - 未缓存场景优先走 `polishAndTranslateBatch()` 润色并完整准确翻译，生词标星通过 `countVocabByExample` 去重；
+  - `finally` 块必恢复原倍速并同步 `lastCompanionSegIdx`，防止中途取消卡死在 `0.75x` 或重复播报同一句。
+- **口语练习全面审查修复与体验升级（`SimpleVadRecorder` / `BuddySpeakScreen` / `BuddySpeakComponents`）**：
+  - 录音器修复：累积多句 endpoint 不再被停顿清空前半句；结束冲刷 `500ms` 静音吐出句尾单词；所有回调统一切回 `Dispatchers.Main`；新增 `30s` 安全上限、旧 `turn_*.wav` 自动清理（仅留最新 5 个）与挂断丢弃语义；
+  - 去掉对国内手机常失效的 Google `RecognizerIntent`，单次麦键改为内置离线「点按说话 / 再点发送」，去掉发送假占位文本 `"(spoken audio turn)"` 改为 Qwen-Omni 转写兜底（支持中英混合）；
+  - 与播客播放器互斥防撞音，离开页面清理 `tts` 回调防止切页自动开麦；
+  - 新增「说完发送」按钮、AI 气泡内联「朗读 / 译文」、诊断卡一键「存词」（去重）、「新话题」重置、`imePadding()` 与键盘发送键；
+  - 拆分 `BuddySpeakComponents.kt`，`BuddySpeakScreen` 字节码寄存器从 `233` 降至 `155`（全局最高 `225`，零 `VerifyError` 风险）。
+
+---
+
 ## [2.2.5] - 2026-12-31
 
 ### 全板块单句切分、100% 准确翻译、修复进度条拖动与多源并发更新检查

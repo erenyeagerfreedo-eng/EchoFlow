@@ -298,7 +298,11 @@ class ChineseVoiceSpeaker(context: Context, initialPackage: String = "") {
                 if (targetPkg != boundPackage || (initFinished && (!ready || tts == null))) {
                     reload(targetPkg)
                 }
-                val (ok, _) = speakBlockingWithReason(clean, startTimeoutMs = 2500L, totalTimeoutMs = 7000L)
+                val (ok, _) = speakBlockingWithReason(
+                    text = clean,
+                    startTimeoutMs = 2500L,
+                    totalTimeoutMs = computeDynamicTimeoutMs(clean)
+                )
                 if (ok) true
                 else if (EdgeTtsClient.speakBlocking(appContext, clean, settings.edgeChineseVoice)) true
                 else kokoroTts?.speakChineseBlocking(clean, settings.chineseVoiceId) == true
@@ -389,19 +393,32 @@ class ChineseVoiceSpeaker(context: Context, initialPackage: String = "") {
                 }
 
                 var speakElapsed = 0L
+                var silentStreak = 0
+                var finishedNormally = false
                 while (speakElapsed < totalTimeoutMs) {
                     if (deferred.isCompleted) {
                         val ok = deferred.getCompleted()
+                        finishedNormally = true
                         return@withLock if (ok) true to null
                         else false to (lastErrorDetail ?: "引擎合成失败")
                     }
-                    if (speakElapsed >= 450L && !runCatching { engine.isSpeaking }.getOrDefault(false)) {
-                        return@withLock true to null
+                    val speakingNow = runCatching { engine.isSpeaking }.getOrDefault(false)
+                    if (speakingNow) {
+                        silentStreak = 0
+                    } else if (speakElapsed >= 800L) {
+                        silentStreak++
+                        if (silentStreak >= 5) {
+                            finishedNormally = true
+                            return@withLock true to null
+                        }
                     }
                     delay(160L)
                     speakElapsed += 160L
                 }
-                true to null
+                if (!finishedNormally) {
+                    runCatching { engine.stop() }
+                }
+                false to "外部引擎朗读超时已自动刹停"
             } catch (t: Throwable) {
                 false to "调用异常：${t.message ?: "未知错误"}"
             } finally {
@@ -524,5 +541,10 @@ class ChineseVoiceSpeaker(context: Context, initialPackage: String = "") {
 
     companion object {
         private const val MAX_PRE_CACHE = 6
+
+        fun computeDynamicTimeoutMs(text: String): Long {
+            val len = text.trim().length
+            return (5_500L + len * 360L).coerceIn(7_500L, 28_000L)
+        }
     }
 }

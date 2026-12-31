@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.sqrt
 
@@ -24,11 +25,12 @@ data class VadTurnResult(
 )
 
 /**
- * Hands-free Voice Activity Detection recorder:
- * - Emits live normalized RMS amplitude (0..1) to drive VoiceOrb animation
- * - Auto-stops after 1.5s trailing silence once speech was detected
- * - Transcribes offline using bundled sherpa-onnx Zipformer-EN 20M int8
- * - Saves raw WAV for optional Qwen-Omni pronunciation diagnosis!
+ * 免手 / 单次语音活动检测录音器：
+ * - 实时输出归一化 RMS 振幅（0..1）驱动 VoiceOrb 呼吸动效
+ * - 累积多句 endpoint 结果（绝不因停顿换气清空前半句）
+ * - 结束时冲刷 500ms 静音，确保句尾单词完整识别
+ * - 30s 安全上限 + 自动清理旧 turn_*.wav（仅保留最新 5 个）
+ * - 所有回调统一切回 Dispatchers.Main，避免后台线程直接修改 Compose 状态
  */
 class SimpleVadRecorder(
     private val context: Context,
@@ -43,6 +45,17 @@ class SimpleVadRecorder(
     private var job: Job? = null
     @Volatile
     private var active = false
+    @Volatile
+    private var deliverOnEarlyStop = false
+
+    private fun pruneOldTurnFiles(turnDir: File, keepCount: Int = 5) {
+        runCatching {
+            val files = turnDir.listFiles { f -> f.isFile && f.name.startsWith("turn_") && f.name.endsWith(".wav") }
+                ?.sortedByDescending { it.lastModified() }
+                ?: return
+            files.drop(keepCount).forEach { runCatching { it.delete() } }
+        }
+    }
 
     @SuppressLint("MissingPermission")
     fun startTurn(
@@ -51,6 +64,7 @@ class SimpleVadRecorder(
     ) {
         if (active) return
         active = true
+        deliverOnEarlyStop = false
         _partialText.value = ""
 
         job = scope.launch(Dispatchers.IO) {
@@ -65,7 +79,9 @@ class SimpleVadRecorder(
                 )
             } catch (e: Throwable) {
                 active = false
-                onError("无法打开麦克风：${e.message}")
+                withContext(Dispatchers.Main) {
+                    onError("无法打开麦克风：${e.message}")
+                }
                 return@launch
             }
 
@@ -76,13 +92,22 @@ class SimpleVadRecorder(
             }
 
             val turnDir = File(context.filesDir, "turns").apply { mkdirs() }
+            pruneOldTurnFiles(turnDir, keepCount = 5)
             val wavFile = File(turnDir, "turn_${System.currentTimeMillis()}.wav")
             val writer = WavFileWriter(wavFile, sr, 1)
             val buf = ShortArray(1600) // 100ms
 
+            val finalizedParts = mutableListOf<String>()
+            var currentPartial = ""
             var speechMs = 0L
             var silenceMs = 0L
-            var bestText = ""
+            var totalMs = 0L
+            var runtimeError: String? = null
+
+            fun combinedText(): String =
+                (finalizedParts + listOfNotNull(currentPartial.takeIf { it.isNotBlank() }))
+                    .joinToString(" ")
+                    .trim()
 
             try {
                 rec.startRecording()
@@ -91,6 +116,7 @@ class SimpleVadRecorder(
                     if (read <= 0) continue
 
                     writer.appendSamples(buf, read)
+                    totalMs += (read * 1000L) / sr
 
                     // RMS energy for live VoiceOrb breathing + simple energy VAD
                     var sumSq = 0.0
@@ -104,10 +130,14 @@ class SimpleVadRecorder(
 
                     if (asr != null) {
                         val upd = asr.feedPcm(buf, read)
-                        if (upd.text.isNotBlank()) {
-                            bestText = upd.text
-                            _partialText.value = upd.text
+                        if (upd.isEndpoint) {
+                            val finished = upd.text.ifBlank { currentPartial }.trim()
+                            if (finished.isNotEmpty()) finalizedParts.add(finished)
+                            currentPartial = ""
+                        } else if (upd.text.isNotBlank()) {
+                            currentPartial = upd.text.trim()
                         }
+                        _partialText.value = combinedText()
                     }
 
                     if (rms > 0.024f) {
@@ -119,28 +149,66 @@ class SimpleVadRecorder(
                             break
                         }
                     }
+
+                    if (totalMs >= 30_000L) {
+                        break
+                    }
+                }
+
+                // 若有效开口且并非用户主动挂断，冲刷 500ms 静音吐出句尾单词
+                if (asr != null && speechMs >= 300L && (active || deliverOnEarlyStop)) {
+                    val silenceFlush = ShortArray(sr / 2)
+                    val upd = asr.feedPcm(silenceFlush, silenceFlush.size)
+                    val tail = upd.text.ifBlank { currentPartial }.trim()
+                    if (tail.isNotEmpty()) {
+                        finalizedParts.add(tail)
+                        currentPartial = ""
+                    }
                 }
             } catch (e: Throwable) {
-                onError(e.message ?: "录音中断")
+                runtimeError = e.message ?: "录音中断"
             } finally {
+                val cancelledWithoutDelivery = !active && !deliverOnEarlyStop
                 try { rec.stop() } catch (_: Throwable) {}
                 try { rec.release() } catch (_: Throwable) {}
                 try { writer.finish() } catch (_: Throwable) {}
                 try { asr?.release() } catch (_: Throwable) {}
                 _amplitude.value = 0f
                 active = false
+                deliverOnEarlyStop = false
+                if (cancelledWithoutDelivery) {
+                    runCatching { wavFile.delete() }
+                }
             }
 
-            if (wavFile.exists() && speechMs >= 300L) {
-                onComplete(VadTurnResult(bestText, wavFile))
+            if (runtimeError != null) {
+                runCatching { wavFile.delete() }
+                withContext(Dispatchers.Main) {
+                    onError(runtimeError)
+                }
+                return@launch
+            }
+
+            if (!wavFile.exists()) {
+                return@launch
+            }
+
+            val transcript = combinedText()
+            if (speechMs >= 300L) {
+                withContext(Dispatchers.Main) {
+                    onComplete(VadTurnResult(transcript, wavFile))
+                }
             } else {
-                wavFile.delete()
-                onError("没听清，可以再说一遍")
+                runCatching { wavFile.delete() }
+                withContext(Dispatchers.Main) {
+                    onError("没听清，可以再说一遍")
+                }
             }
         }
     }
 
-    fun stopEarly() {
+    fun stopEarly(deliverIfSpeech: Boolean = false) {
+        deliverOnEarlyStop = deliverIfSpeech
         active = false
     }
 }

@@ -417,6 +417,43 @@ class AiApiClient(
         )
     }
 
+    /** 使用 Qwen-Omni 转写中英混合口语录音，补足离线纯英文 ASR 对中文救场词的识别空白 */
+    suspend fun transcribeAudioWithOmni(
+        settings: AppSettings,
+        wavFile: File
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (!settings.audioModel.contains("omni", ignoreCase = true) || !wavFile.exists() || settings.apiKey.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("未启用 Omni 语音模型"))
+        }
+        val b64 = Base64.encodeToString(wavFile.readBytes(), Base64.NO_WRAP)
+        val dataUrl = "data:;base64,$b64"
+        val bodyJson = buildJsonObject {
+            put("model", settings.audioModel)
+            put("temperature", 0.0)
+            put("max_tokens", 160)
+            put("messages", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", "user")
+                    put("content", buildJsonArray {
+                        add(buildJsonObject {
+                            put("type", "input_audio")
+                            put("input_audio", buildJsonObject {
+                                put("data", dataUrl)
+                                put("format", "wav")
+                            })
+                        })
+                        add(buildJsonObject {
+                            put("type", "text")
+                            put("text", "Transcribe verbatim what the speaker said in this audio (it may be English or mixed English and Chinese). Output ONLY the transcription text, with no commentary or quotes.")
+                        })
+                    })
+                })
+            })
+        }.toString()
+        executeChatCompletion(settings.baseUrl.trimEnd('/'), settings.apiKey.trim(), bodyJson, settings.audioModel, "OMNI_ASR")
+            .map { it.trim().trim('"', '“', '”') }
+    }
+
     suspend fun fetchWordExample(
         settings: AppSettings,
         word: String,
