@@ -606,10 +606,18 @@ private fun RecordingPlayerCard(
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
+                var draggingMs by remember(durationMs) { mutableStateOf<Float?>(null) }
+                val safeMax = durationMs.toFloat().coerceAtLeast(1f)
+                val sliderValue = (draggingMs ?: positionMs.toFloat()).coerceIn(0f, safeMax)
                 Slider(
-                    value = positionMs.toFloat().coerceIn(0f, durationMs.toFloat()),
-                    onValueChange = { v -> onSeek(v.toInt()) },
-                    valueRange = 0f..durationMs.toFloat(),
+                    value = sliderValue,
+                    onValueChange = { draggingMs = it },
+                    onValueChangeFinished = {
+                        val target = draggingMs
+                        draggingMs = null
+                        if (target != null) onSeek(target.toInt())
+                    },
+                    valueRange = 0f..safeMax,
                     enabled = hasMediaSource,
                     colors = SliderDefaults.colors(
                         thumbColor = colors.ink,
@@ -619,7 +627,7 @@ private fun RecordingPlayerCard(
                     modifier = Modifier.height(24.dp)
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(formatTime(positionMs.toLong()), color = colors.muted, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                    Text(formatTime(sliderValue.toLong()), color = colors.muted, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
                     Text(formatTime(durationMs.toLong()), color = colors.muted, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
                 }
             }

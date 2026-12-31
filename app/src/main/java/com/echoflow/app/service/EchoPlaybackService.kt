@@ -655,6 +655,7 @@ class EchoPlaybackService : Service() {
         val dur = EchoPlaybackBus.state.value.durationMs.coerceAtLeast(1000)
         val clamped = targetMs.coerceIn(0, dur)
         seekEpoch++
+        val myEpoch = seekEpoch
         sandwichJob?.cancel()
         sandwichJob = null
         companionJob?.cancel()
@@ -816,6 +817,7 @@ class EchoPlaybackService : Service() {
     private fun triggerSandwichInternal() {
         val mp = mediaPlayer ?: return
         seekEpoch++
+        val myEpoch = seekEpoch
         sandwichJob?.cancel()
         sandwichJob = null
         companionJob?.cancel()
@@ -990,17 +992,21 @@ class EchoPlaybackService : Service() {
                     targetEndMs,
                     (segDuration / originalSpeed).toLong().coerceIn(1_800L, 8_500L) + 600L
                 )
-                completedPhase3 = true
+                if (isActive && seekEpoch == myEpoch && runCatching { mp.isPlaying }.getOrDefault(false)) {
+                    completedPhase3 = true
+                }
             } finally {
-                runCatching { applyPlayerSpeed(mp, originalSpeed) }
-                val syncedPos = runCatching { mp.currentPosition }.getOrDefault(targetEndMs)
-                val posIdx = segments.indexOfLast { it.endMs <= syncedPos }
-                lastCompanionSegIdx = maxOf(
-                    lastCompanionSegIdx,
-                    if (completedPhase3 && segIdx >= 0) segIdx else posIdx
-                )
-                EchoPlaybackBus.update { it.copy(sandwichStatus = null) }
-                updateNotification()
+                if (seekEpoch == myEpoch) {
+                    runCatching { applyPlayerSpeed(mp, originalSpeed) }
+                    val syncedPos = runCatching { mp.currentPosition }.getOrDefault(targetEndMs)
+                    val posIdx = segments.indexOfLast { it.endMs <= syncedPos }
+                    lastCompanionSegIdx = maxOf(
+                        lastCompanionSegIdx,
+                        if (completedPhase3 && segIdx >= 0) segIdx else posIdx
+                    )
+                    EchoPlaybackBus.update { it.copy(sandwichStatus = null) }
+                    updateNotification()
+                }
             }
         }
     }

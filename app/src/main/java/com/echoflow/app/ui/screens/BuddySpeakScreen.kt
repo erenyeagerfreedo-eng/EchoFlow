@@ -6,7 +6,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -24,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -53,6 +56,7 @@ import com.echoflow.app.ui.components.BuddyReviewSection
 import com.echoflow.app.ui.components.ElasticUnderlineTabs
 import com.echoflow.app.ui.components.OrbState
 import com.echoflow.app.ui.theme.EchoTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.io.File
 import java.time.LocalDate
@@ -132,8 +136,10 @@ fun BuddySpeakScreen(
         EchoPlaybackService.pauseForShadowing()
         orbState = OrbState.SPEAKING
         tts.setOnStateChanged {
-            orbState = OrbState.IDLE
-            if (inCallMode) startVadTurn(false)
+            scope.launch(Dispatchers.Main) {
+                orbState = OrbState.IDLE
+                if (inCallMode) startVadTurn(false)
+            }
         }
         tts.speak(text, settings.ttsSpeed, speakerIdOverride = settings.voiceId)
     }
@@ -354,9 +360,11 @@ fun BuddySpeakScreen(
     val glassSurface = if (colors.isDark) Color(0x9E181E30) else Color(0xB8FFFFFF)
     val glassBorder = if (colors.isDark) Color.White.copy(alpha = 0.12f) else Color(0xFF0F172A).copy(alpha = 0.08f)
 
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+
     Box(modifier = Modifier.fillMaxSize()) {
         AuroraStudioBackdrop(isDark = colors.isDark, boosted = boosted, modifier = Modifier.fillMaxSize())
-        Column(modifier = Modifier.fillMaxSize().padding(top = 12.dp, bottom = 92.dp)) {
+        Column(modifier = Modifier.fillMaxSize().padding(top = 12.dp, bottom = if (imeVisible) 4.dp else 92.dp)) {
             BuddyHeaderBar(
                 memoryCount = memories.size,
                 canReset = turns.size > 1,

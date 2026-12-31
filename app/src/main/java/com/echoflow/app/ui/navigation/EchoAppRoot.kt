@@ -583,7 +583,7 @@ fun EchoAppRoot(
 
             // Smoothly fading scrim behind expanded mini-player card
             val scrimAlpha by animateFloatAsState(
-                targetValue = if (overlayRoute is OverlayRoute.None && currentTab != MainTab.PHOTO && miniPlayerExpanded && playback.audioSource.isNotBlank()) {
+                targetValue = if (overlayRoute is OverlayRoute.None && currentTab != MainTab.PHOTO && currentTab != MainTab.BUDDY && miniPlayerExpanded && playback.audioSource.isNotBlank()) {
                     if (darkTheme) 0.56f else 0.28f
                 } else 0f,
                 animationSpec = tween(220),
@@ -611,7 +611,7 @@ fun EchoAppRoot(
                         .padding(horizontal = 18.dp, vertical = 12.dp),
                     verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)
                 ) {
-                    if (currentTab != MainTab.PHOTO && playback.audioSource.isNotBlank()) {
+                    if (currentTab != MainTab.PHOTO && currentTab != MainTab.BUDDY && playback.audioSource.isNotBlank()) {
                         GlobalMiniPlayerOverlay(
                             playback = playback,
                             expanded = miniPlayerExpanded,

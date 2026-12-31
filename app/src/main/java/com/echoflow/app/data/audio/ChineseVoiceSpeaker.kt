@@ -11,7 +11,9 @@ import com.echoflow.app.data.settings.AppSettings
 import com.echoflow.app.data.settings.ChineseTtsEngine
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -52,6 +54,8 @@ class ChineseVoiceSpeaker(context: Context, initialPackage: String = "") {
     private val synthMutex = Mutex()
     @Volatile
     private var externalSupportsFileSynth: Boolean? = null
+    @Volatile
+    private var stoppedByUser: Boolean = false
     private val preCacheLock = Any()
     private val preCacheDir = File(appContext.cacheDir, "tts_pre").apply { mkdirs() }
     private val preCacheMap = LinkedHashMap<String, File>(8, 0.75f, true)
@@ -304,6 +308,7 @@ class ChineseVoiceSpeaker(context: Context, initialPackage: String = "") {
                     totalTimeoutMs = computeDynamicTimeoutMs(clean)
                 )
                 if (ok) true
+                else if (stoppedByUser || !currentCoroutineContext().isActive) false
                 else if (EdgeTtsClient.speakBlocking(appContext, clean, settings.edgeChineseVoice)) true
                 else kokoroTts?.speakChineseBlocking(clean, settings.chineseVoiceId) == true
             }
@@ -363,6 +368,7 @@ class ChineseVoiceSpeaker(context: Context, initialPackage: String = "") {
         return synthMutex.withLock {
             try {
                 lastErrorDetail = null
+                stoppedByUser = false
                 runCatching { engine.setSpeechRate(1.02f) }
                 val rc = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, params, id)
                 if (rc != TextToSpeech.SUCCESS) {
@@ -417,8 +423,10 @@ class ChineseVoiceSpeaker(context: Context, initialPackage: String = "") {
                 }
                 if (!finishedNormally) {
                     runCatching { engine.stop() }
+                    // 外部引擎已经开播过，超时刹停后返回 true，防止上层误切兜底引擎重读同一句
+                    return@withLock true to null
                 }
-                false to "外部引擎朗读超时已自动刹停"
+                true to null
             } catch (t: Throwable) {
                 false to "调用异常：${t.message ?: "未知错误"}"
             } finally {
@@ -518,6 +526,7 @@ class ChineseVoiceSpeaker(context: Context, initialPackage: String = "") {
     }
 
     private fun stopInternalSystemOnly() {
+        stoppedByUser = true
         runCatching { synthPlayer?.stop() }
         runCatching { synthPlayer?.release() }
         synthPlayer = null

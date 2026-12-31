@@ -10,6 +10,17 @@
 
 ---
 
+## [2.2.7] - 2026-12-31
+
+### 终审收口：防重读复读、连按三明治守卫、口语页防遮挡与细节打磨
+
+- **防中文重读复读（`ChineseVoiceSpeaker`）**：已开播后的超时刹停返回 `true` 不再误切兜底引擎，新增 `stoppedByUser` 标记确保用户主动打断不触发 Edge/Kokoro 复读。
+- **连按三明治并发守卫（`EchoPlaybackService`）**：`triggerSandwichInternal()` 的 `finally` 块全面增加 `seekEpoch == myEpoch` 守卫，避免旧三明治覆盖新三明治状态或提前还原 `0.75x` 慢速。
+- **口语页防遮挡与键盘适配（`EchoAppRoot` / `BuddySpeakScreen`）**：切到 `BUDDY` Tab 自动隐藏悬浮播放器与背景遮罩；软键盘弹出时去掉多余的 `92dp` 底部留白；`tts.setOnStateChanged` 回调统一切回 `Dispatchers.Main`。
+- **交互细节收口**：精听详情页 `RecordingPlayerCard` 进度条改为拖动实时预览、松手一次性跳转；悬浮卡下拉收起手势补 `rememberUpdatedState`。
+
+---
+
 ## [2.2.6] - 2026-12-31
 
 ### 三明治救场全面重做、根治中英叠音与口语练习全量修复升级

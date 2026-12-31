@@ -406,6 +406,7 @@ private fun MiniPlayerExpandedCard(
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        val latestOnCollapse by rememberUpdatedState(onCollapse)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -417,7 +418,7 @@ private fun MiniPlayerExpandedCard(
                             if (dragAmount > 0f) totalDrag += dragAmount
                         },
                         onDragEnd = {
-                            if (totalDrag > 96f) onCollapse()
+                            if (totalDrag > 96f) latestOnCollapse()
                             totalDrag = 0f
                         }
                     )
