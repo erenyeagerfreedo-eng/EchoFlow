@@ -228,7 +228,7 @@ fun RecordingDetailScreen(
             durationMs = durationMs,
             hasMediaSource = hasMediaSource,
             speed = speed,
-            bilingualMode = if (isCurrentServiceTrack) playback.bilingualMode else settings.bilingualCompanion,
+            bilingualMode = segments.any { it.zh.isNotBlank() } && (if (isCurrentServiceTrack) playback.bilingualMode else settings.bilingualCompanion),
             sandwichStatus = sandwichStatus ?: (if (isCurrentServiceTrack) playback.companionStatus else null),
             blindMode = blindMode,
             loopCurrentSeg = loopCurrentSeg,
@@ -360,8 +360,8 @@ fun RecordingDetailScreen(
             }
         )
 
-        // 本地已缓存但无字幕的音频：显示一键「生成精准双语（供中英伴听）」按钮与进度条
-        if (!isRemoteUrl && hasMediaSource && (segments.isEmpty() || preparingBilingual)) {
+        // 本地已缓存音频：未生成显示一键生成；已有字幕时也提供极简「重生成双语」刷新旧碎句
+        if (!isRemoteUrl && hasMediaSource) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -369,8 +369,8 @@ fun RecordingDetailScreen(
                     .padding(bottom = 8.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(colors.surface)
-                    .border(0.6.dp, colors.cobalt.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .border(0.6.dp, colors.cobalt.copy(alpha = 0.24f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (preparingBilingual) {
@@ -394,15 +394,19 @@ fun RecordingDetailScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("离线精准切句 · 伴听不打断", color = colors.muted, fontSize = 12.sp)
+                        Text(
+                            text = if (segments.isEmpty()) "连续听译 + AI 润色双语" else "共 ${segments.size} 句 · 静音谷底吸附",
+                            color = colors.muted,
+                            fontSize = 12.sp
+                        )
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(colors.cobalt)
+                                .background(if (segments.isEmpty()) colors.cobalt else colors.surfaceSubtle)
                                 .clickable {
                                     preparingBilingual = true
                                     prepProgressPct = 1
-                                    prepProgressText = "正在解析真实停顿点…"
+                                    prepProgressText = "连续听译识别中…"
                                     scope.launch {
                                         val res = AudioSliceTranscriber.prepareBilingualTranscript(
                                             context = context,
@@ -441,9 +445,14 @@ fun RecordingDetailScreen(
                                         )
                                     }
                                 }
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
-                            Text("生成精准双语", color = androidx.compose.ui.graphics.Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = if (segments.isEmpty()) "生成精准双语" else "重生成双语",
+                                color = if (segments.isEmpty()) androidx.compose.ui.graphics.Color.White else colors.ink,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }

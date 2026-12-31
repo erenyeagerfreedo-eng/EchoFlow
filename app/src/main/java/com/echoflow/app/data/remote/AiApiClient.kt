@@ -575,6 +575,73 @@ class AiApiClient(
             }
         }
 
+    /**
+     * 上下文批量「ASR 纠错润色 + 地道中文翻译」二合一：
+     * 修复 Zipformer 缺失标点/大小写与同音误识（如 "n english podcast this" / "weak i"），
+     * 并输出自然流畅的简体中文译文；解析失败自动回退 translateBatch。
+     */
+    suspend fun polishAndTranslateBatch(
+        settings: AppSettings,
+        rawEnLines: List<String>
+    ): Result<List<Pair<String, String>>> = withContext(Dispatchers.IO) {
+        if (rawEnLines.isEmpty()) return@withContext Result.success(emptyList())
+        val baseUrl = settings.effectiveTextBaseUrl().trimEnd('/')
+        val key = settings.effectiveTextApiKey()
+        if (key.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("尚未配置 API Key"))
+        }
+        val inputArray = buildJsonArray {
+            rawEnLines.forEach { add(kotlinx.serialization.json.JsonPrimitive(it.trim())) }
+        }.toString()
+        val bodyJson = buildJsonObject {
+            put("model", settings.textModel)
+            put("temperature", 0.15)
+            put("max_tokens", (rawEnLines.size * 95 + 160).coerceIn(320, 2600))
+            put("messages", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", "system")
+                    put(
+                        "content",
+                        "You receive an ordered JSON array of raw English podcast ASR segments. For each segment using surrounding context: (1) fix punctuation, casing, and obvious homophone/recognition errors into clean natural English (\"en\"), without dropping meaning; (2) translate it into natural, idiomatic Simplified Chinese (\"zh\"). Return ONLY a JSON array of objects [{\"en\":\"...\",\"zh\":\"...\"}] with the EXACT SAME length as the input array. No markdown fences or commentary."
+                    )
+                })
+                add(buildJsonObject {
+                    put("role", "user")
+                    put("content", inputArray)
+                })
+            })
+        }.toString()
+
+        val res = executeChatCompletion(baseUrl, key, bodyJson, settings.textModel, "POLISH_TRANSLATE")
+        val parsed = res.getOrNull()?.let { raw ->
+            runCatching {
+                val clean = VisionResponseParser.stripCodeFences(raw).trim()
+                val start = clean.indexOf('[')
+                val end = clean.lastIndexOf(']')
+                if (start < 0 || end <= start) null
+                else {
+                    val arr = json.parseToJsonElement(clean.substring(start, end + 1)).jsonArray
+                    if (arr.size == rawEnLines.size) {
+                        arr.mapIndexed { idx, el ->
+                            val obj = el.jsonObject
+                            val en = obj["en"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                                .ifBlank { rawEnLines[idx] }
+                            val zh = obj["zh"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                            en to zh
+                        }
+                    } else null
+                }
+            }.getOrNull()
+        }
+        if (parsed != null) {
+            Result.success(parsed)
+        } else {
+            translateBatch(settings, rawEnLines).map { zhList ->
+                rawEnLines.mapIndexed { idx, rawEn -> rawEn to zhList.getOrElse(idx) { "" } }
+            }
+        }
+    }
+
     private suspend fun executeChatCompletion(
         baseUrl: String,
         apiKey: String,

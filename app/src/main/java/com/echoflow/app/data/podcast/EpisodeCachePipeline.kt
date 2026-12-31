@@ -106,6 +106,11 @@ object EpisodeCachePipeline {
         return t.phase == CacheTaskPhase.DOWNLOADING || t.phase == CacheTaskPhase.GENERATING
     }
 
+    fun isWorkingFor(source: String, title: String = ""): Boolean {
+        val t = taskFor(source, title) ?: return false
+        return t.phase == CacheTaskPhase.DOWNLOADING || t.phase == CacheTaskPhase.GENERATING
+    }
+
     fun taskFor(sourceOrTitle: String, altTitle: String = ""): EpisodeCacheTask? {
         val map = _tasks.value
         map[sourceOrTitle]?.let { return it }
@@ -234,16 +239,9 @@ object EpisodeCachePipeline {
                     )
                 },
                 onSegmentsUpdated = { updated ->
+                    // 仅落盘进度数据，不半途提前热注入激活「中英」假象，等全部完成一次性启用
                     val json = TranscriptHelper.serializeSegments(updated)
                     dao.updateAudioTranscript(readyEntry.id, json)
-                    kotlinx.coroutines.withContext(Dispatchers.Main) {
-                        EchoPlaybackService.updateLiveTranscriptForMatch(
-                            localPath = readyEntry.audioPathOrUrl,
-                            remoteUrl = remoteUrl,
-                            title = title,
-                            transcriptJson = json
-                        )
-                    }
                 }
             )
 
@@ -256,6 +254,8 @@ object EpisodeCachePipeline {
                         readyEntry.id,
                         if (hasZh) "$feedName · 双语已就绪" else "$feedName · 纯英字幕已存"
                     )
+                    // 必须先移除任务状态，再热注入播放器，确保 isWorkingFor() 已变为 false
+                    removeTask(key)
                     kotlinx.coroutines.withContext(Dispatchers.Main) {
                         EchoPlaybackService.updateLiveTranscriptForMatch(
                             localPath = readyEntry.audioPathOrUrl,
@@ -268,7 +268,6 @@ object EpisodeCachePipeline {
                             else "《${title.take(14)}》英文字幕已就绪"
                         )
                     }
-                    removeTask(key)
                 },
                 onFailure = { err ->
                     val msg = err.message ?: "双语生成失败，点可重试"

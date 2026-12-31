@@ -387,6 +387,20 @@ object EdgeTtsClient {
             }
         }
 
+    /** 后台静默预合成 MP3 到指定文件（不抢占 activePlayer） */
+    suspend fun synthesizeToFile(
+        text: String,
+        voiceName: String = EdgeChineseVoice.XIAOXIAO.voiceName,
+        outFile: File
+    ): Boolean = withContext(Dispatchers.IO) {
+        val bytes = synthesizeMp3(text, voiceName) ?: return@withContext false
+        runCatching {
+            outFile.parentFile?.mkdirs()
+            outFile.writeBytes(bytes)
+            outFile.exists() && outFile.length() > 256L
+        }.getOrDefault(false)
+    }
+
     suspend fun speakBlocking(
         context: Context,
         text: String,

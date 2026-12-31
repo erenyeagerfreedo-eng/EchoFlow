@@ -642,6 +642,12 @@ private fun ChineseVoicePickerSection(
             pkg.contains("multitts", true) || label.contains("multitts", true)
         }?.first.orEmpty()
     }
+    LaunchedEffect(multiTtsPkg) {
+        if (multiTtsPkg.isNotBlank() && settings.externalTtsPackage.isBlank()) {
+            speaker.reload(multiTtsPkg)
+            settingsRepo.setExternalTtsPackage(multiTtsPkg)
+        }
+    }
     val activeEngine = ChineseTtsEngine.fromId(settings.chineseTtsEngine)
     val engineOptions = ChineseTtsEngine.entries
     val selectedIdx = engineOptions.indexOf(activeEngine).coerceAtLeast(0)

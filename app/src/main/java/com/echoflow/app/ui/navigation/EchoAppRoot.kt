@@ -637,9 +637,11 @@ fun EchoAppRoot(
                                     playback.title
                                 )
                                 if (task != null && task.phase != com.echoflow.app.data.podcast.CacheTaskPhase.ERROR) {
-                                    showToast("正在后台生成双语（${task.statusText}），已暂切回纯英")
+                                    showToast("正在后台生成双语（${task.statusText}），完成后自动开启")
+                                } else if (miniPlayerExpanded) {
+                                    showToast("未缓存双语字幕，已切回纯英 · 点下方「一键缓存」即可开启")
                                 } else {
-                                    showToast("未缓存双语字幕，已自动切回纯英")
+                                    showToast("未缓存双语字幕，已切回纯英")
                                     showBilingualCacheGuide = true
                                 }
                             }

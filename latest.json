@@ -1,10 +1,10 @@
 {
-  "versionName": "2.2.1",
-  "versionCode": 32,
-  "title": "EchoFlow v2.2.1",
-  "notes": "- 缓存按钮升级为「下载 MP3 + 同步生成精准双语 + 热注入播放器」一站完成\n- 播客列表点播放优先走本地已缓存双语条目，旧缓存缺双语支持一键补齐\n- 修复无双语字幕时仍显示「中英」的 Bug，未缓存点击自动弹回纯英并提示\n- 悬浮播放器新增音乐软件级双语实时滚动字幕（点击任意句直接跳播）\n- 无 API Key 且首次使用离线翻译时自动拉取 ML Kit 翻译包",
-  "apkUrl": "https://github.com/erenyeagerfreedo-eng/EchoFlow/releases/download/v2.2.1/EchoFlow-v2.2.1.apk",
-  "sizeBytes": 115143991,
+  "versionName": "2.2.2",
+  "versionCode": 33,
+  "title": "EchoFlow v2.2.2",
+  "notes": "- 根治 MultiTTS 10s 超时：不覆写音色槽位，优先 synthesizeToFile 绕过跨进程通道并支持预合成\n- 全引擎提前 2 句后台预合成中文，英文一停 < 30ms 直接开口\n- 连续流式识别 + 波形静音谷底吸附 + AI 上下文润色翻译（告别 Weak I 碎句）\n- 下一句精准归位防切词 + 切回纯英 < 50ms 瞬切不卡死 + 严格双语门禁\n- 悬浮播放器歌词圆角高亮底衬，详情页新增「重生成双语」按钮",
+  "apkUrl": "https://github.com/erenyeagerfreedo-eng/EchoFlow/releases/download/v2.2.2/EchoFlow-v2.2.2.apk",
+  "sizeBytes": 115176755,
   "mirrorPrefixes": [
     "https://gh.catmak.name/",
     "https://ghproxy.net/"
@@ -13,5 +13,5 @@
     "https://gh.catmak.name/",
     "https://ghproxy.net/"
   ],
-  "publishedAt": "2026-12-31T13:39:00Z"
+  "publishedAt": "2026-12-31T14:01:00Z"
 }

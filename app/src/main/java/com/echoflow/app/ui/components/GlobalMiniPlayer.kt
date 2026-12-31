@@ -108,10 +108,14 @@ fun GlobalMiniPlayerOverlay(
     val activeCacheTask = remember(allTasks, playback.audioSource, playback.title) {
         allTasks[playback.audioSource] ?: allTasks.values.firstOrNull { it.title == playback.title && playback.title.isNotBlank() }
     }
+    val isCacheWorking = activeCacheTask != null &&
+        (activeCacheTask.phase == com.echoflow.app.data.podcast.CacheTaskPhase.DOWNLOADING ||
+            activeCacheTask.phase == com.echoflow.app.data.podcast.CacheTaskPhase.GENERATING)
+    val effectiveBilingual = playback.bilingualMode && playback.hasBilingualTranscript && !isCacheWorking
     val parsedSegs = remember(playback.transcriptJson) { TranscriptHelper.parseSegments(playback.transcriptJson) }
     val currentSeg = parsedSegs.getOrNull(playback.activeSegIdx)
-    val collapsedLyricLine = if (playback.isPlaying && currentSeg != null) {
-        if (currentSeg.zh.isNotBlank() && playback.bilingualMode) currentSeg.zh else currentSeg.en
+    val collapsedLyricLine = if (playback.isPlaying && currentSeg != null && !isCacheWorking) {
+        if (currentSeg.zh.isNotBlank() && effectiveBilingual) currentSeg.zh else currentSeg.en
     } else null
 
     Box(
@@ -130,7 +134,7 @@ fun GlobalMiniPlayerOverlay(
                 MiniPlayerCollapsedBar(
                     isDark = isDark,
                     title = playback.title.ifBlank { "Echo FM" },
-                    bilingualMode = playback.bilingualMode,
+                    bilingualMode = effectiveBilingual,
                     isPlaying = playback.isPlaying,
                     isLoading = playback.isLoading,
                     progress = progress,
@@ -141,8 +145,8 @@ fun GlobalMiniPlayerOverlay(
                     },
                     onExpand = { onExpandedChange(true) },
                     onToggleMode = {
-                        val wantBilingual = !playback.bilingualMode
-                        if (wantBilingual && !playback.hasBilingualTranscript) {
+                        val wantBilingual = !effectiveBilingual
+                        if (wantBilingual && (!playback.hasBilingualTranscript || isCacheWorking)) {
                             EchoPlaybackService.setBilingualMode(context, false)
                             onRequestBilingualCache?.invoke()
                         } else {
@@ -156,6 +160,7 @@ fun GlobalMiniPlayerOverlay(
                     isDark = isDark,
                     playback = playback,
                     progress = progress,
+                    effectiveBilingual = effectiveBilingual,
                     cacheTask = activeCacheTask,
                     showSpeedSlider = showSpeedSlider,
                     onCollapse = {
@@ -170,7 +175,7 @@ fun GlobalMiniPlayerOverlay(
                     },
                     onRequestCache = { onRequestBilingualCache?.invoke() },
                     onSetMode = { bilingual ->
-                        if (bilingual && !playback.hasBilingualTranscript) {
+                        if (bilingual && (!playback.hasBilingualTranscript || isCacheWorking)) {
                             EchoPlaybackService.setBilingualMode(context, false)
                             onRequestBilingualCache?.invoke()
                         } else {
@@ -338,6 +343,7 @@ private fun MiniPlayerExpandedCard(
     isDark: Boolean,
     playback: PlaybackSnapshot,
     progress: Float,
+    effectiveBilingual: Boolean,
     cacheTask: EpisodeCacheTask?,
     showSpeedSlider: Boolean,
     onCollapse: () -> Unit,
@@ -485,7 +491,7 @@ private fun MiniPlayerExpandedCard(
                 .padding(3.dp)
         ) {
             listOf(true to "中英伴听", false to "纯英精听").forEach { (isBilingual, label) ->
-                val active = playback.bilingualMode == isBilingual
+                val active = effectiveBilingual == isBilingual
                 Box(
                     modifier = Modifier
                         .weight(1f)

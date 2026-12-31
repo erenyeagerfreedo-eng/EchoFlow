@@ -43,9 +43,8 @@ import com.echoflow.app.data.podcast.TranscriptHelper
 
 /**
  * 音乐软件风双语实时字幕视窗（独立低寄存器组件）：
- * - 有精准字幕时：自动滚动居中高亮当前英文 + 中文，点击任意一句直接跳转播放；
- * - 缓存/生成中：展示实时进度条胶囊；
- * - 未缓存时：精致单行引导胶囊，轻点后台同步缓存+生成双语。
+ * - 未缓存完成时（或生成中）：展示精致进度胶囊或一键缓存按钮，绝不展示残缺碎句；
+ * - 已完成时：柔和圆角高亮底衬 + 高对比英文/中文 + 自动滚动居中 + 点击任意句跳播。
  */
 @Composable
 fun MiniPlayerLyricsBox(
@@ -61,10 +60,10 @@ fun MiniPlayerLyricsBox(
     val ink = if (isDark) Color(0xFFF4F5FB) else Color(0xFF121826)
     val accent = if (isDark) Color(0xFFE8C99B) else Color(0xFF2B5CE6)
     val pillBg = if (isDark) Color(0x1CFFFFFF) else Color(0xB8FFFFFF)
+    val isWorking = cacheTask != null &&
+        (cacheTask.phase == CacheTaskPhase.DOWNLOADING || cacheTask.phase == CacheTaskPhase.GENERATING)
 
-    if (segments.isEmpty()) {
-        val isWorking = cacheTask != null &&
-            (cacheTask.phase == CacheTaskPhase.DOWNLOADING || cacheTask.phase == CacheTaskPhase.GENERATING)
+    if (segments.isEmpty() || isWorking) {
         Row(
             modifier = modifier
                 .fillMaxWidth()
@@ -75,8 +74,8 @@ fun MiniPlayerLyricsBox(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (isWorking) {
-                val p = cacheTask!!.progress
+            if (isWorking && cacheTask != null) {
+                val p = cacheTask.progress
                 if (p >= 0f) {
                     CircularProgressIndicator(
                         progress = { p },
@@ -116,29 +115,26 @@ fun MiniPlayerLyricsBox(
         return
     }
 
-    val listState = rememberLazyListState()
-    LaunchedEffect(activeSegIdx, segments.size) {
-        if (activeSegIdx in segments.indices) {
-            val target = (activeSegIdx - 1).coerceAtLeast(0)
-            runCatching { listState.animateScrollToItem(target) }
-        }
+    val safeActive = activeSegIdx.coerceIn(0, segments.lastIndex)
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = safeActive)
+    LaunchedEffect(safeActive, segments.size) {
+        runCatching { listState.animateScrollToItem(safeActive) }
     }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(126.dp)
+            .height(132.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(if (isDark) Color(0x14FFFFFF) else Color(0x88FFFFFF))
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithContent {
                 drawContent()
-                // 上下边缘柔和渐变淡出（Apple Music 歌词视窗质感）
                 drawRect(
                     brush = Brush.verticalGradient(
                         0f to Color.Transparent,
-                        0.16f to Color.Black,
-                        0.84f to Color.Black,
+                        0.06f to Color.Black,
+                        0.94f to Color.Black,
                         1f to Color.Transparent
                     ),
                     blendMode = BlendMode.DstIn
@@ -147,60 +143,45 @@ fun MiniPlayerLyricsBox(
     ) {
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             itemsIndexed(segments) { idx, seg ->
-                val isCurrent = idx == activeSegIdx
+                val isCurrent = idx == safeActive
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (isCurrent) accent.copy(alpha = if (isDark) 0.16f else 0.10f)
+                            else Color.Transparent
+                        )
                         .clickable { onSeekToMs(seg.startMs.toInt()) }
-                        .padding(vertical = 2.dp),
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
                         text = seg.en,
-                        color = ink.copy(alpha = if (isCurrent) 0.98f else 0.36f),
-                        fontSize = if (isCurrent) 13.5.sp else 12.sp,
+                        color = ink.copy(alpha = if (isCurrent) 1.0f else 0.42f),
+                        fontSize = if (isCurrent) 14.sp else 12.sp,
                         fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                        lineHeight = 18.sp,
+                        lineHeight = 19.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     if (seg.zh.isNotBlank()) {
                         Text(
                             text = seg.zh,
-                            color = if (isCurrent) accent else ink.copy(alpha = 0.28f),
-                            fontSize = if (isCurrent) 12.sp else 11.sp,
+                            color = if (isCurrent) accent else ink.copy(alpha = 0.34f),
+                            fontSize = if (isCurrent) 12.5.sp else 11.sp,
                             fontWeight = if (isCurrent) FontWeight.Medium else FontWeight.Normal,
-                            lineHeight = 16.sp,
+                            lineHeight = 17.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-            }
-        }
-        // 生成中时在右上角显示轻量百分比徽章（不遮挡已有歌词！）
-        if (cacheTask != null && cacheTask.phase == CacheTaskPhase.GENERATING && cacheTask.progress >= 0f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .clip(CircleShape)
-                    .background(if (isDark) Color(0xCC16182C) else Color(0xE6FFFFFF))
-                    .padding(horizontal = 7.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = "双语 ${(cacheTask.progress * 100).toInt()}%",
-                    color = accent,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
             }
         }
     }
