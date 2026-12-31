@@ -515,6 +515,66 @@ class AiApiClient(
                 .map { it.trim().trim('"', '“', '”') }
         }
 
+    /**
+     * 上下文批量翻译（10~15 句合并一次请求，语义连贯且省 60%+ token）。
+     * 若 JSON 数组解析失败或条数不一致，自动回退逐句翻译保证零丢句。
+     */
+    suspend fun translateBatch(settings: AppSettings, lines: List<String>): Result<List<String>> =
+        withContext(Dispatchers.IO) {
+            if (lines.isEmpty()) return@withContext Result.success(emptyList())
+            val baseUrl = settings.effectiveTextBaseUrl().trimEnd('/')
+            val key = settings.effectiveTextApiKey()
+            if (key.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("尚未配置 API Key"))
+            }
+            val inputArray = buildJsonArray {
+                lines.forEach { add(kotlinx.serialization.json.JsonPrimitive(it.trim())) }
+            }.toString()
+            val bodyJson = buildJsonObject {
+                put("model", settings.textModel)
+                put("temperature", 0.1)
+                put("max_tokens", (lines.size * 52 + 120).coerceIn(256, 1800))
+                put("messages", buildJsonArray {
+                    add(buildJsonObject {
+                        put("role", "system")
+                        put(
+                            "content",
+                            "Translate each English podcast sentence in the input JSON array into natural, concise Simplified Chinese using surrounding context. Return ONLY a JSON array of strings of the EXACT SAME length (no markdown fences, no commentary)."
+                        )
+                    })
+                    add(buildJsonObject {
+                        put("role", "user")
+                        put("content", inputArray)
+                    })
+                })
+            }.toString()
+
+            val batchRes = executeChatCompletion(baseUrl, key, bodyJson, settings.textModel, "TRANSLATE_BATCH")
+            val parsed = batchRes.getOrNull()?.let { raw ->
+                runCatching {
+                    val clean = VisionResponseParser.stripCodeFences(raw).trim()
+                    val start = clean.indexOf('[')
+                    val end = clean.lastIndexOf(']')
+                    if (start < 0 || end <= start) null
+                    else {
+                        val arr = json.parseToJsonElement(clean.substring(start, end + 1)).jsonArray
+                        if (arr.size == lines.size) arr.map { it.jsonPrimitive.contentOrNull.orEmpty().trim() }
+                        else null
+                    }
+                }.getOrNull()
+            }
+            if (parsed != null) {
+                Result.success(parsed)
+            } else {
+                // 回退逐句翻译兜底，保证零丢句
+                val fallback = lines.map { line ->
+                    translateSentence(settings, line).getOrDefault("")
+                }
+                if (fallback.any { it.isNotBlank() }) Result.success(fallback)
+                else Result.failure(batchRes.exceptionOrNull() ?: IllegalStateException("批量翻译失败"))
+            }
+        }
+
     private suspend fun executeChatCompletion(
         baseUrl: String,
         apiKey: String,

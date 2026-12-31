@@ -207,10 +207,40 @@ fun LiveCaptionScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text("实时字幕与全程录制", color = colors.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    text = if (state.isRunning) "${state.source.label} · ${formatMs(state.elapsedMs)}" else "离线识别免费 · 录完自动入精听库",
+                    text = if (state.isRunning) "${state.source.label} · ${formatMs(state.elapsedMs)}" else "离线识别免费 · 停止时可选保存",
                     color = if (state.isRunning) colors.accent else colors.muted,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.5.sp
+                )
+            }
+            // 极简单个按钮一键切换双语 / 纯英字幕
+            Box(
+                modifier = Modifier
+                    .padding(end = 10.dp)
+                    .height(34.dp)
+                    .clip(CircleShape)
+                    .background(if (settings.captionBilingual) colors.accentSoft else colors.surfaceSubtle)
+                    .border(0.6.dp, if (settings.captionBilingual) colors.cobalt.copy(alpha = 0.4f) else colors.hairline, CircleShape)
+                    .clickable {
+                        val next = !settings.captionBilingual
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        scope.launch { settingsRepo.setCaptionBilingual(next) }
+                        if (state.isRunning) {
+                            context.startService(
+                                Intent(context, LiveCaptionService::class.java)
+                                    .setAction(LiveCaptionService.ACTION_SET_BILINGUAL)
+                                    .putExtra(LiveCaptionService.EXTRA_BILINGUAL, next)
+                            )
+                        }
+                    }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (settings.captionBilingual) "双语" else "纯英",
+                    color = if (settings.captionBilingual) colors.cobalt else colors.ink,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
         }
@@ -286,73 +316,74 @@ fun LiveCaptionScreen(
                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = colors.positive, modifier = Modifier.size(20.dp))
             }
 
-            Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(colors.hairline))
-
-            // Dual translation engine row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("中文字幕翻译", color = colors.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text(
-                        when {
-                            settings.captionTranslateMode == "CLOUD_AI" -> "云端 Qwen-Flash 精译（更地道）"
-                            mlkitReady -> "ML Kit 离线英中已就绪（0 元）"
-                            else -> "可一键下载离线包（~30MB），或切云端精译"
-                        },
-                        color = colors.muted,
-                        fontSize = 12.sp
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (!mlkitReady) {
-                        if (downloadingMlkit) {
-                            CircularProgressIndicator(color = colors.accent, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        } else {
-                            Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(colors.accentSoft)
-                                    .clickable {
-                                        downloadingMlkit = true
-                                        scope.launch {
-                                            val res = translator.downloadOfflineModel()
-                                            downloadingMlkit = false
-                                            res.fold(
-                                                onSuccess = {
-                                                    mlkitReady = true
-                                                    onShowToast("离线英中翻译包已下载完成")
-                                                },
-                                                onFailure = {
-                                                    onShowToast("离线包下载失败，可先切云端或稍后重试")
-                                                }
-                                            )
+            // Dual translation engine row (only shown in bilingual mode)
+            if (settings.captionBilingual) {
+                Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(colors.hairline))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("中文字幕翻译", color = colors.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            when {
+                                settings.captionTranslateMode == "CLOUD_AI" -> "云端 Qwen-Flash 精译（更地道）"
+                                mlkitReady -> "ML Kit 离线英中已就绪（0 元）"
+                                else -> "可一键下载离线包（~30MB），或切云端精译"
+                            },
+                            color = colors.muted,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (!mlkitReady) {
+                            if (downloadingMlkit) {
+                                CircularProgressIndicator(color = colors.accent, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(colors.accentSoft)
+                                        .clickable {
+                                            downloadingMlkit = true
+                                            scope.launch {
+                                                val res = translator.downloadOfflineModel()
+                                                downloadingMlkit = false
+                                                res.fold(
+                                                    onSuccess = {
+                                                        mlkitReady = true
+                                                        onShowToast("离线英中翻译包已下载完成")
+                                                    },
+                                                    onFailure = {
+                                                        onShowToast("离线包下载失败，可先切云端或稍后重试")
+                                                    }
+                                                )
+                                            }
                                         }
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Rounded.Download, contentDescription = null, tint = colors.accent, modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text("下载离线包", color = colors.accent, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.Download, contentDescription = null, tint = colors.accent, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text("下载离线包", color = colors.accent, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                                }
                             }
                         }
+                        Text(
+                            text = if (settings.captionTranslateMode == "CLOUD_AI") "切离线" else "切云端",
+                            color = colors.muted,
+                            fontSize = 11.5.sp,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(colors.surfaceSubtle)
+                                .clickable {
+                                    val next = if (settings.captionTranslateMode == "CLOUD_AI") "OFFLINE_FIRST" else "CLOUD_AI"
+                                    scope.launch { settingsRepo.setCaptionTranslateMode(next) }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
                     }
-                    Text(
-                        text = if (settings.captionTranslateMode == "CLOUD_AI") "切离线" else "切云端",
-                        color = colors.muted,
-                        fontSize = 11.5.sp,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(colors.surfaceSubtle)
-                            .clickable {
-                                val next = if (settings.captionTranslateMode == "CLOUD_AI") "OFFLINE_FIRST" else "CLOUD_AI"
-                                scope.launch { settingsRepo.setCaptionTranslateMode(next) }
-                            }
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
                 }
             }
         }
@@ -367,37 +398,57 @@ fun LiveCaptionScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .clip(CircleShape)
-                    .background(if (state.isRunning) colors.danger else colors.accent)
-                    .clickable {
-                        if (state.isRunning) {
+            if (!state.isRunning) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(CircleShape)
+                        .background(colors.accent)
+                        .clickable { startSelectedSource() },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.FiberManualRecord, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("开始录制与实时字幕", color = colors.onAccent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .height(48.dp)
+                        .clip(CircleShape)
+                        .background(colors.surfaceSubtle)
+                        .border(0.6.dp, colors.hairline, CircleShape)
+                        .clickable {
+                            context.startService(
+                                Intent(context, LiveCaptionService::class.java).setAction(LiveCaptionService.ACTION_STOP_DISCARD)
+                            )
+                        },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Stop, contentDescription = null, tint = colors.ink, modifier = Modifier.size(17.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("停止", color = colors.ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1.1f)
+                        .height(48.dp)
+                        .clip(CircleShape)
+                        .background(colors.danger)
+                        .clickable {
                             context.startService(
                                 Intent(context, LiveCaptionService::class.java).setAction(LiveCaptionService.ACTION_STOP)
                             )
-                        } else {
-                            startSelectedSource()
-                        }
-                    },
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = if (state.isRunning) Icons.Rounded.Stop else Icons.Rounded.FiberManualRecord,
-                    contentDescription = null,
-                    tint = colors.onAccent,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (state.isRunning) "停止并保存到精听库" else "开始录制与实时字幕",
-                    color = colors.onAccent,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                        },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("保存入库", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
 
             if (state.isRunning) {
@@ -512,11 +563,11 @@ fun LiveCaptionScreen(
                                     .clip(CircleShape)
                                     .background(colors.cobalt)
                                     .clickable {
-                                        val txt = TranscriptFormatter.formatAll(state.segments, state.currentEn, state.currentZh, includeChinese = true)
+                                        val txt = TranscriptFormatter.formatAll(state.segments, state.currentEn, state.currentZh, includeChinese = settings.captionBilingual)
                                         if (txt.isNotBlank()) {
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                             clipboard.setText(AnnotatedString(txt))
-                                            onShowToast("已复制全部 $totalCount 句双语字幕")
+                                            onShowToast("已复制全部 $totalCount 句${if (settings.captionBilingual) "双语" else "英文"}字幕")
                                         }
                                     }
                                     .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -543,7 +594,7 @@ fun LiveCaptionScreen(
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(if (seg.isGrabbed) colors.accentSoft else colors.surfaceSubtle)
                                     .clickable {
-                                        val single = if (seg.zh.isNotBlank()) "${seg.en}\n${seg.zh}" else seg.en
+                                        val single = if (settings.captionBilingual && seg.zh.isNotBlank()) "${seg.en}\n${seg.zh}" else seg.en
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         clipboard.setText(AnnotatedString(single))
                                         onShowToast("已复制该句")
@@ -571,7 +622,7 @@ fun LiveCaptionScreen(
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(seg.en, color = colors.ink, fontSize = 14.5.sp, lineHeight = 21.sp)
-                                if (seg.zh.isNotBlank()) {
+                                if (settings.captionBilingual && seg.zh.isNotBlank()) {
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(seg.zh, color = colors.muted, fontSize = 13.sp, lineHeight = 19.sp)
                                 }
@@ -586,7 +637,7 @@ fun LiveCaptionScreen(
                                 ) {
                                     Text("LIVE", color = colors.cobalt, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
                                     Text(state.currentEn, color = colors.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                                    if (state.currentZh.isNotBlank()) {
+                                    if (settings.captionBilingual && state.currentZh.isNotBlank()) {
                                         Text(state.currentZh, color = colors.muted, fontSize = 13.sp)
                                     }
                                 }

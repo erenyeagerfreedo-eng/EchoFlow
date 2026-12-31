@@ -53,6 +53,9 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay5
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -145,7 +148,7 @@ fun ListenHubScreen(
 
     val tabs = listOf("播客广场", "AI 专属", "我的缓存", "录制抓句")
     var selectedTab by remember { mutableIntStateOf(0) }
-    var selectedCategory by remember { mutableStateOf(PodcastCategory.DAILY) }
+    var selectedCategory by remember { mutableStateOf(PodcastCategory.BEGINNER) }
     var searchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
@@ -166,9 +169,22 @@ fun ListenHubScreen(
     var feedFetchLimit by remember { mutableIntStateOf(8) }
     val artworkMap = remember { mutableStateMapOf<String, String>() }
     var globalReachable by remember { mutableStateOf(true) }
+    // 4-state cache map: key = ep.audioUrl, value = Pair(progressPercentOrNeg1ForIndet, errorMsgOrNull)
+    val downloadProgressMap = remember { mutableStateMapOf<String, Float>() }
+    val downloadErrorMap = remember { mutableStateMapOf<String, String>() }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    LaunchedEffect(Unit) {
-        globalReachable = RssPodcastClient.probeGlobalReachable()
+    // 切出去开关梯子回到前台时自动重探，无需重启 App
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                scope.launch {
+                    globalReachable = RssPodcastClient.probeGlobalReachable()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(selectedCategory) {
@@ -285,9 +301,10 @@ fun ListenHubScreen(
 
     val catGlowColor by animateColorAsState(
         targetValue = when (selectedCategory) {
+            PodcastCategory.BEGINNER -> Color(0xFF059669)
             PodcastCategory.DAILY -> Color(0xFF2563EB)
             PodcastCategory.NEWS -> Color(0xFF0284C7)
-            PodcastCategory.TALK -> Color(0xFF4F46E5)
+            PodcastCategory.TALK -> Color(0xFF7C3AED)
             PodcastCategory.TECH -> Color(0xFF0D9488)
             PodcastCategory.STORIES -> Color(0xFF3B82F6)
         },
@@ -706,7 +723,10 @@ fun ListenHubScreen(
                                                             Column(
                                                                 modifier = Modifier
                                                                     .weight(1f)
-                                                                    .clickable { onOpenAudioDetail(remoteEntry) }
+                                                                    .clickable {
+                                                                        EchoPlaybackService.setPendingQueue(allEntries)
+                                                                        onOpenAudioDetail(remoteEntry)
+                                                                    }
                                                                     .padding(vertical = 3.dp)
                                                             ) {
                                                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -723,38 +743,110 @@ fun ListenHubScreen(
                                                                 }
                                                                 Text(ep.description.ifBlank { ep.pubDate }, color = colors.muted, fontSize = 12.sp, maxLines = 1)
                                                             }
-                                                            IconButton(
-                                                                onClick = {
-                                                                    onShowToast("开始离线缓存单集...")
-                                                                scope.launch {
-                                                                    val dest = File(context.filesDir, "podcasts/rss_${System.currentTimeMillis()}.mp3")
-                                                                    val dlRes = RssPodcastClient.downloadAudio(
-                                                                        url = ep.audioUrl,
-                                                                        destFile = dest,
-                                                                        proxyBase = settings.podcastProxyUrl
-                                                                    )
-                                                                    dlRes.fold(
-                                                                        onSuccess = { file ->
-                                                                            dao.insertAudioEntry(
-                                                                                AudioEntryEntity(
-                                                                                    title = ep.title,
-                                                                                    subtitle = "${ep.feedName} · 已离线",
-                                                                                    sourceType = "RSS",
-                                                                                    audioPathOrUrl = file.absolutePath,
-                                                                                    coverColorInt = 0xFF1F2937.toInt(),
-                                                                                    durationMs = 360_000L,
-                                                                                    transcriptJson = "[]"
-                                                                                )
+                                                            // 4 态缓存图标：未缓存云朵 / 下载中百分比进度环 / 已缓存实心勾 / 失败重试
+                                                            val cachedLocalEntry = audioEntries.firstOrNull { saved ->
+                                                                saved.sourceType == "RSS" &&
+                                                                    saved.audioPathOrUrl.startsWith("/") &&
+                                                                    saved.title == ep.title
+                                                            }
+                                                            val dlProg = downloadProgressMap[ep.audioUrl]
+                                                            val dlErr = downloadErrorMap[ep.audioUrl]
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(44.dp)
+                                                                    .clip(CircleShape)
+                                                                    .clickable(enabled = dlProg == null) {
+                                                                        if (cachedLocalEntry != null) {
+                                                                            onOpenAudioDetail(cachedLocalEntry)
+                                                                            return@clickable
+                                                                        }
+                                                                        downloadErrorMap.remove(ep.audioUrl)
+                                                                        downloadProgressMap[ep.audioUrl] = -1f
+                                                                        scope.launch {
+                                                                            val dest = File(context.filesDir, "podcasts/rss_${System.currentTimeMillis()}.mp3")
+                                                                            val dlRes = RssPodcastClient.downloadAudio(
+                                                                                url = ep.audioUrl,
+                                                                                destFile = dest,
+                                                                                proxyBase = settings.podcastProxyUrl,
+                                                                                onProgress = { written, total ->
+                                                                                    val frac = if (total > 0L) (written.toFloat() / total.toFloat()).coerceIn(0.01f, 1f) else -1f
+                                                                                    downloadProgressMap[ep.audioUrl] = frac
+                                                                                }
                                                                             )
-                                                                            onShowToast("已离线缓存")
-                                                                        },
-                                                                        onFailure = { err -> onShowToast(err.message ?: "缓存失败") }
-                                                                    )
-                                                                }
-                                                                },
-                                                                modifier = Modifier.size(40.dp)
+                                                                            downloadProgressMap.remove(ep.audioUrl)
+                                                                            dlRes.fold(
+                                                                                onSuccess = { file ->
+                                                                                    dao.insertAudioEntry(
+                                                                                        AudioEntryEntity(
+                                                                                            title = ep.title,
+                                                                                            subtitle = "${ep.feedName} · 已离线",
+                                                                                            sourceType = "RSS",
+                                                                                            audioPathOrUrl = file.absolutePath,
+                                                                                            coverColorInt = 0xFF1F2937.toInt(),
+                                                                                            durationMs = 360_000L,
+                                                                                            transcriptJson = "[]"
+                                                                                        )
+                                                                                    )
+                                                                                    onShowToast("已离线缓存，点开可生成精准双语")
+                                                                                },
+                                                                                onFailure = { err ->
+                                                                                    downloadErrorMap[ep.audioUrl] = err.message ?: "缓存失败"
+                                                                                    onShowToast(err.message ?: "缓存失败")
+                                                                                }
+                                                                            )
+                                                                        }
+                                                                    },
+                                                                contentAlignment = Alignment.Center
                                                             ) {
-                                                                Icon(Icons.Rounded.CloudDownload, contentDescription = "缓存", tint = colors.cobalt, modifier = Modifier.size(20.dp))
+                                                                when {
+                                                                    cachedLocalEntry != null -> {
+                                                                        Icon(
+                                                                            imageVector = Icons.Rounded.CheckCircle,
+                                                                            contentDescription = "已缓存",
+                                                                            tint = Color(0xFF059669),
+                                                                            modifier = Modifier.size(21.dp)
+                                                                        )
+                                                                    }
+                                                                    dlProg != null && dlProg >= 0f -> {
+                                                                        CircularProgressIndicator(
+                                                                            progress = { dlProg },
+                                                                            color = colors.cobalt,
+                                                                            trackColor = colors.surfaceSubtle,
+                                                                            strokeWidth = 2.4.dp,
+                                                                            modifier = Modifier.size(28.dp)
+                                                                        )
+                                                                        Text(
+                                                                            text = "${(dlProg * 100).toInt()}",
+                                                                            color = colors.cobalt,
+                                                                            fontFamily = FontFamily.Monospace,
+                                                                            fontSize = 8.5.sp,
+                                                                            fontWeight = FontWeight.Bold
+                                                                        )
+                                                                    }
+                                                                    dlProg != null -> {
+                                                                        CircularProgressIndicator(
+                                                                            color = colors.cobalt,
+                                                                            strokeWidth = 2.2.dp,
+                                                                            modifier = Modifier.size(22.dp)
+                                                                        )
+                                                                    }
+                                                                    dlErr != null -> {
+                                                                        Icon(
+                                                                            imageVector = Icons.Rounded.Refresh,
+                                                                            contentDescription = "重试缓存",
+                                                                            tint = colors.danger,
+                                                                            modifier = Modifier.size(20.dp)
+                                                                        )
+                                                                    }
+                                                                    else -> {
+                                                                        Icon(
+                                                                            imageVector = Icons.Rounded.CloudDownload,
+                                                                            contentDescription = "缓存",
+                                                                            tint = colors.cobalt,
+                                                                            modifier = Modifier.size(20.dp)
+                                                                        )
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                         if (idx < sortedEpisodes.lastIndex) InsetDivider(indentStart = 58.dp)
@@ -904,7 +996,9 @@ fun ListenHubScreen(
                                                                 EchoPlaybackService.togglePlayPause(context)
                                                             } else if (!isEntryLoading) {
                                                                 tts.stop()
-                                                                EchoPlaybackService.loadAndPlay(context, entry, entry.transcriptJson, settings.ttsSpeed)
+                                                                val queue = filteredLibrary.filter { it.audioPathOrUrl.startsWith("/") || it.audioPathOrUrl.startsWith("http") }
+                                                                val startIdx = queue.indexOfFirst { it.audioPathOrUrl == entry.audioPathOrUrl }.coerceAtLeast(0)
+                                                                EchoPlaybackService.loadQueueAndPlay(context, queue.ifEmpty { listOf(entry) }, startIdx, settings.ttsSpeed)
                                                             }
                                                         } else {
                                                             if (isEntryPlaying) {

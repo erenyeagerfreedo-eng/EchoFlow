@@ -91,6 +91,8 @@ class LiveCaptionService : Service() {
     private var grabCounter = 0
     @Volatile
     private var overlayEnabled = true
+    @Volatile
+    private var bilingualEnabled = true
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -102,7 +104,8 @@ class LiveCaptionService : Service() {
         overlay = FloatingCaptionOverlay(
             context = this,
             onCopyAllClick = { handleCopyAllTranscript() },
-            onGrabClick = { handleGrabSentence() }
+            onGrabClick = { handleGrabSentence() },
+            onToggleBilingualClick = { toggleBilingualMode(!bilingualEnabled) }
         )
     }
 
@@ -133,9 +136,37 @@ class LiveCaptionService : Service() {
                 }
                 LiveCaptionBus.update { it.copy(overlayEnabled = overlayEnabled) }
             }
-            ACTION_STOP -> stopCaptureAndSave()
+            ACTION_SET_BILINGUAL -> {
+                val next = if (intent.hasExtra(EXTRA_BILINGUAL)) {
+                    intent.getBooleanExtra(EXTRA_BILINGUAL, !bilingualEnabled)
+                } else {
+                    !bilingualEnabled
+                }
+                toggleBilingualMode(next)
+            }
+            ACTION_STOP_DISCARD -> {
+                saveOnStop = false
+                stopCaptureAndSave()
+            }
+            ACTION_STOP -> {
+                saveOnStop = true
+                stopCaptureAndSave()
+            }
         }
         return START_NOT_STICKY
+    }
+
+    @Volatile
+    private var saveOnStop = true
+
+    private fun toggleBilingualMode(enabled: Boolean) {
+        bilingualEnabled = enabled
+        val app = application as EchoApplication
+        serviceScope.launch {
+            runCatching { app.settings.setCaptionBilingual(enabled) }
+        }
+        pushOverlayHistory(latestPartialEn, if (enabled) latestZh else "")
+        LiveCaptionBus.emitMessage(if (enabled) "已切为双语字幕" else "已切为纯英语字幕")
     }
 
     @SuppressLint("MissingPermission")
@@ -178,6 +209,8 @@ class LiveCaptionService : Service() {
         captureJob = serviceScope.launch {
             val app = application as EchoApplication
             val settings = app.settings.settingsFlow.first()
+            bilingualEnabled = settings.captionBilingual
+            saveOnStop = true
 
             val localAsr = try {
                 SherpaStreamingAsr(this@LiveCaptionService, SAMPLE_RATE)
@@ -262,19 +295,21 @@ class LiveCaptionService : Service() {
                         pushUiSnapshot(nowRelMs)
                         pushOverlayHistory(finalizedEn, latestZh)
 
-                        // Translate asynchronously so audio loop never blocks!
-                        serviceScope.launch {
-                            val zh = translator?.translate(settings, finalizedEn).orEmpty()
-                            if (zh.isNotBlank()) {
-                                latestZh = zh
-                                synchronized(segmentsLock) {
-                                    if (segIndex in recordedSegments.indices) {
-                                        val cur = recordedSegments[segIndex]
-                                        recordedSegments[segIndex] = cur.copy(zh = zh)
+                        // Pure English mode skips translation entirely (zero latency, zero API cost)
+                        if (bilingualEnabled) {
+                            serviceScope.launch {
+                                val zh = translator?.translate(settings, finalizedEn).orEmpty()
+                                if (zh.isNotBlank()) {
+                                    latestZh = zh
+                                    synchronized(segmentsLock) {
+                                        if (segIndex in recordedSegments.indices) {
+                                            val cur = recordedSegments[segIndex]
+                                            recordedSegments[segIndex] = cur.copy(zh = zh)
+                                        }
                                     }
+                                    pushUiSnapshot(System.currentTimeMillis() - sessionStartMs)
+                                    pushOverlayHistory(latestPartialEn.ifBlank { finalizedEn }, zh)
                                 }
-                                pushUiSnapshot(System.currentTimeMillis() - sessionStartMs)
-                                pushOverlayHistory(latestPartialEn.ifBlank { finalizedEn }, zh)
                             }
                         }
                     } else if (System.currentTimeMillis() - lastUiPush >= 220L) {
@@ -302,7 +337,7 @@ class LiveCaptionService : Service() {
                 }
             }
 
-            cleanupResources(save = true, wavFile = wavFile, settings = settings)
+            cleanupResources(save = saveOnStop, wavFile = wavFile, settings = settings)
         }
     }
 
@@ -464,21 +499,23 @@ class LiveCaptionService : Service() {
         }
 
         overlay?.hide()
-        LiveCaptionBus.markStopped("已停止录制")
+        LiveCaptionBus.markStopped(if (save) "已保存并停止" else "已停止（未保存）")
         stopForegroundCompat()
         stopSelf()
     }
 
     private fun pushOverlayHistory(displayEn: String, displayZh: String) {
         val snap = synchronized(segmentsLock) { recordedSegments.toList() }
-        val full = TranscriptFormatter.formatAll(snap, latestPartialEn, latestZh, includeChinese = true)
+        val showZh = bilingualEnabled
+        val full = TranscriptFormatter.formatAll(snap, latestPartialEn, if (showZh) latestZh else "", includeChinese = showZh)
         val count = TranscriptFormatter.countSentences(snap, latestPartialEn)
-        overlay?.updateHistory(displayEn, displayZh, full, count, activeSource.badge)
+        overlay?.updateHistory(displayEn, if (showZh) displayZh else "", full, count, activeSource.badge, bilingual = showZh)
     }
 
     private fun handleCopyAllTranscript(): Int {
         val snap = synchronized(segmentsLock) { recordedSegments.toList() }
-        val full = TranscriptFormatter.formatAll(snap, latestPartialEn, latestZh, includeChinese = true)
+        val showZh = bilingualEnabled
+        val full = TranscriptFormatter.formatAll(snap, latestPartialEn, if (showZh) latestZh else "", includeChinese = showZh)
         val count = TranscriptFormatter.countSentences(snap, latestPartialEn)
         if (full.isBlank()) {
             LiveCaptionBus.emitMessage("当前还没有可复制的字幕")
@@ -524,9 +561,15 @@ class LiveCaptionService : Service() {
             Intent(this, LiveCaptionService::class.java).setAction(ACTION_GRAB_SENTENCE),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val stopIntent = PendingIntent.getService(
+        val discardIntent = PendingIntent.getService(
             this,
             2,
+            Intent(this, LiveCaptionService::class.java).setAction(ACTION_STOP_DISCARD),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val stopSaveIntent = PendingIntent.getService(
+            this,
+            3,
             Intent(this, LiveCaptionService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
@@ -538,7 +581,8 @@ class LiveCaptionService : Service() {
             .setOngoing(true)
             .setSilent(true)
             .addAction(0, "抓这句", grabIntent)
-            .addAction(0, "停止并保存", stopIntent)
+            .addAction(0, "停止", discardIntent)
+            .addAction(0, "保存入库", stopSaveIntent)
             .build()
     }
 
@@ -587,12 +631,15 @@ class LiveCaptionService : Service() {
     companion object {
         const val ACTION_START = "com.echoflow.app.action.CAPTION_START"
         const val ACTION_STOP = "com.echoflow.app.action.CAPTION_STOP"
+        const val ACTION_STOP_DISCARD = "com.echoflow.app.action.CAPTION_STOP_DISCARD"
         const val ACTION_GRAB_SENTENCE = "com.echoflow.app.action.CAPTION_GRAB"
         const val ACTION_COPY_ALL = "com.echoflow.app.action.CAPTION_COPY_ALL"
         const val ACTION_TOGGLE_OVERLAY = "com.echoflow.app.action.CAPTION_TOGGLE_OVERLAY"
+        const val ACTION_SET_BILINGUAL = "com.echoflow.app.action.CAPTION_SET_BILINGUAL"
 
         const val EXTRA_SOURCE = "extra_source"
         const val EXTRA_SHOW_OVERLAY = "extra_show_overlay"
+        const val EXTRA_BILINGUAL = "extra_bilingual"
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_PROJECTION_DATA = "extra_projection_data"
 

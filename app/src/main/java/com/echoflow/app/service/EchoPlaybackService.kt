@@ -10,6 +10,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -21,6 +26,7 @@ import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.echoflow.app.EchoApplication
 import com.echoflow.app.MainActivity
@@ -112,17 +118,17 @@ class EchoPlaybackService : Service() {
     private var tickerJob: Job? = null
     private var sandwichJob: Job? = null
     private var companionJob: Job? = null
-    private var lookaheadJob: Job? = null
     private var prepareTimeoutJob: Job? = null
     private var autoCacheJob: Job? = null
     private var cachedLocalFile: File? = null
     @Volatile
     private var cachedBytes: Long = 0L
-    private var hasPresetTranscript: Boolean = false
-    private var lookaheadCoveredMs: Long = 0L
+    private var hasBilingualTranscript: Boolean = false
     private var lastCompanionSegIdx: Int = -1
     private val translationCache = ConcurrentHashMap<String, String>()
     private var chineseSpeaker: ChineseVoiceSpeaker? = null
+    private var cachedCoverBitmap: Bitmap? = null
+    private var cachedCoverKey: String = ""
     private var playQueue: List<AudioEntryEntity> = emptyList()
     private var markedPlayedSource: String? = null
     private var segments: List<TranscriptSegment> = emptyList()
@@ -301,17 +307,15 @@ class EchoPlaybackService : Service() {
 
         sandwichJob?.cancel()
         companionJob?.cancel()
-        lookaheadJob?.cancel()
         prepareTimeoutJob?.cancel()
         tickerJob?.cancel()
         autoCacheJob?.cancel()
         releasePlayer()
         cachedBytes = 0L
-        lookaheadCoveredMs = 0L
         lastCompanionSegIdx = -1
 
         segments = parseSegments(transcriptJson)
-        hasPresetTranscript = segments.isNotEmpty()
+        hasBilingualTranscript = segments.any { it.zh.isNotBlank() }
         val isRemote = source.startsWith("http")
         val localFile = if (source.startsWith("/")) File(source) else null
         if (!isRemote && (localFile == null || !localFile.exists())) {
@@ -343,7 +347,7 @@ class EchoPlaybackService : Service() {
                 durationMs = durationFallback.coerceAtLeast(1000),
                 speed = initialSpeed,
                 bilingualMode = savedBilingual,
-                companionStatus = if (savedBilingual && isRemote && !hasPresetTranscript) "缓冲中…" else null
+                companionStatus = if (savedBilingual && !hasBilingualTranscript) "缓存并生成双语后开启精准伴听" else null
             )
         }
         serviceScope.launch(Dispatchers.IO) {
@@ -393,6 +397,7 @@ class EchoPlaybackService : Service() {
 
             try {
                 val mp = MediaPlayer().apply {
+                    setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                     setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -446,7 +451,6 @@ class EchoPlaybackService : Service() {
                             }
                         } else {
                             tickerJob?.cancel()
-                            lookaheadJob?.cancel()
                             EchoPlaybackBus.update { it.copy(isPlaying = false, positionMs = it.durationMs) }
                             val finishedSrc = snap.audioSource
                             if (finishedSrc.isNotBlank()) {
@@ -462,7 +466,6 @@ class EchoPlaybackService : Service() {
                     setOnErrorListener { _, what, extra ->
                         prepareTimeoutJob?.cancel()
                         tickerJob?.cancel()
-                        lookaheadJob?.cancel()
                         EchoPlaybackBus.update {
                             it.copy(
                                 isLoading = false,
@@ -521,7 +524,6 @@ class EchoPlaybackService : Service() {
     private fun pausePlayback() {
         sandwichJob?.cancel()
         companionJob?.cancel()
-        lookaheadJob?.cancel()
         tickerJob?.cancel()
         chineseSpeaker?.stop()
         runCatching { (application as? EchoApplication)?.tts?.stop() }
@@ -564,7 +566,8 @@ class EchoPlaybackService : Service() {
             companionJob?.cancel()
             chineseSpeaker?.stop()
         }
-        EchoPlaybackBus.update { it.copy(bilingualMode = enabled, companionStatus = if (enabled) it.companionStatus else null) }
+        val hint = if (enabled && !hasBilingualTranscript) "缓存并生成双语后开启精准伴听" else null
+        EchoPlaybackBus.update { it.copy(bilingualMode = enabled, companionStatus = hint) }
         serviceScope.launch(Dispatchers.IO) {
             runCatching { SettingsRepository(applicationContext).setBilingualCompanion(enabled) }
         }
@@ -592,7 +595,7 @@ class EchoPlaybackService : Service() {
             }
             cachedLocalFile = dest
             val proxy = runCatching { SettingsRepository(applicationContext).settingsFlow.first().podcastProxyUrl }.getOrDefault("")
-            RssPodcastClient.streamDownloadIncremental(sourceUrl, dest, proxy) { written ->
+            RssPodcastClient.streamDownloadIncremental(sourceUrl, dest, proxy) { written, _ ->
                 cachedBytes = written
             }
         }
@@ -781,91 +784,28 @@ class EchoPlaybackService : Service() {
                     EchoPlaybackBus.update {
                         it.copy(positionMs = pos, activeSegIdx = resolvedIdx)
                     }
-                    // 前瞻顺序预转写管道（仅无预设字幕且开启中英伴听时跑在播放位置前面 12~14 秒）
-                    if (snap.bilingualMode && !hasPresetTranscript && lookaheadJob?.isActive != true && sandwichJob?.isActive != true) {
-                        val localFile = cachedLocalFile
-                        if (localFile == null || !localFile.exists() || cachedBytes < 220 * 1024L) {
-                            if (companionJob?.isActive != true && snap.companionStatus == null) {
-                                EchoPlaybackBus.update { it.copy(companionStatus = "缓冲伴听中…") }
-                            }
-                        } else if (lookaheadCoveredMs < pos + 12_000L) {
-                            val fromMs = maxOf(lookaheadCoveredMs, (pos - 500L).coerceAtLeast(0L))
-                            val localPath = localFile.absolutePath
-                            val expectedSource = snap.audioSource
-                            lookaheadJob = serviceScope.launch(Dispatchers.IO) {
-                                if (companionJob?.isActive != true && EchoPlaybackBus.state.value.companionStatus == null) {
-                                    EchoPlaybackBus.update { it.copy(companionStatus = "正在识别…") }
-                                }
-                                val newSegs = AudioSliceTranscriber.transcribeLookaheadSentences(
-                                    context = applicationContext,
-                                    filePath = localPath,
-                                    fromMs = fromMs,
-                                    windowMs = 14_000L
-                                )
-                                lookaheadCoveredMs = fromMs + 14_000L
-                                if (EchoPlaybackBus.state.value.audioSource != expectedSource) return@launch
-                                if (newSegs.isEmpty()) return@launch
-
-                                val dao = EchoDatabase.getInstance(applicationContext).echoDao()
-                                val settingsRepo = SettingsRepository(applicationContext)
-                                val settings = runCatching { settingsRepo.settingsFlow.first() }.getOrNull()
-                                val translator = LiveTranslator(AiApiClient(dao, settingsRepo))
-                                val translated = mutableListOf<TranscriptSegment>()
-                                var missingTranslator = false
-                                try {
-                                    for (s in newSegs) {
-                                        val cachedZh = translationCache[s.en]
-                                        val zh = cachedZh ?: run {
-                                            val fresh = if (settings != null) {
-                                                translator.translate(settings, s.en)
-                                            } else {
-                                                translator.translateOffline(s.en).orEmpty()
-                                            }
-                                            if (fresh.isNotBlank()) translationCache[s.en] = fresh
-                                            fresh
-                                        }
-                                        if (zh.isBlank() && settings != null && !settings.hasTextKey()) {
-                                            missingTranslator = true
-                                        }
-                                        translated.add(s.copy(zh = zh))
-                                    }
-                                } finally {
-                                    translator.close()
-                                }
-                                if (EchoPlaybackBus.state.value.audioSource != expectedSource) return@launch
-                                val merged = (segments + translated).sortedBy { it.startMs }
-                                segments = merged
-                                val jsonText = serializeSegmentsJson(merged)
-                                EchoPlaybackBus.update {
-                                    val hint = if (missingTranslator) "未配翻译 Key 或离线包" else null
-                                    it.copy(
-                                        transcriptJson = jsonText,
-                                        companionStatus = if (companionJob?.isActive == true) it.companionStatus else hint
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // 中英伴听自动引擎（修复窄窗口漏句 Bug：只要跨过任何未读句子的 endMs 就立刻暂停读中文）
-                    if (snap.bilingualMode && sandwichJob?.isActive != true && companionJob?.isActive != true) {
+                    // 干净的伴读边界：仅在有精准双语字幕时做 50ms 高精度停顿念中文（绝不乱切在线流）
+                    if (snap.bilingualMode && hasBilingualTranscript && sandwichJob?.isActive != true && companionJob?.isActive != true) {
                         val pendingIdx = segments.indices.firstOrNull { idx ->
-                            idx > lastCompanionSegIdx && pos >= segments[idx].endMs - 120L && segments[idx].zh.isNotBlank()
+                            idx > lastCompanionSegIdx && pos >= segments[idx].endMs - 60L && segments[idx].zh.isNotBlank()
                         }
                         if (pendingIdx != null) {
                             val seg = segments[pendingIdx]
                             lastCompanionSegIdx = pendingIdx
                             companionJob = serviceScope.launch {
                                 try { mp.pause() } catch (_: Exception) {}
-                                EchoPlaybackBus.update { it.copy(companionStatus = seg.zh) }
+                                EchoPlaybackBus.update { it.copy(companionStatus = seg.zh, activeSegIdx = pendingIdx) }
                                 delay(140L)
                                 speakChineseHelper(seg.zh)
+                                delay(180L)
                                 EchoPlaybackBus.update { it.copy(companionStatus = null) }
                                 if (EchoPlaybackBus.state.value.isPlaying && sandwichJob?.isActive != true) {
                                     try { mp.start() } catch (_: Exception) {}
                                 }
                             }
                         }
+                    } else if (snap.bilingualMode && !hasBilingualTranscript && snap.companionStatus == null && sandwichJob?.isActive != true) {
+                        EchoPlaybackBus.update { it.copy(companionStatus = "缓存并生成双语后开启精准伴听") }
                     }
                     val now = System.currentTimeMillis()
                     val deltaSec = tracker.recordElapsedMs(now - lastTickMs)
@@ -881,21 +821,52 @@ class EchoPlaybackService : Service() {
                         }
                     }
                 } catch (_: Exception) {}
-                delay(250L)
+                delay(if (EchoPlaybackBus.state.value.bilingualMode && hasBilingualTranscript) 50L else 250L)
             }
         }
     }
 
+    private fun getOrCreateCoverBitmap(title: String): Bitmap {
+        val key = title.ifBlank { "EchoFlow" }
+        if (cachedCoverKey == key && cachedCoverBitmap != null) return cachedCoverBitmap!!
+        val size = 256
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, size.toFloat(), size.toFloat(),
+                intArrayOf(0xFF1A1F3C.toInt(), 0xFF2B5CE6.toInt(), 0xFFE8C99B.toInt()),
+                floatArrayOf(0f, 0.58f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        c.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
+        val moonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFF2D6.toInt() }
+        c.drawCircle(size * 0.5f, size * 0.44f, size * 0.21f, moonPaint)
+        val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF243B8F.toInt() }
+        c.drawCircle(size * 0.59f, size * 0.39f, size * 0.18f, cutPaint)
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFF4F6FB.toInt()
+            textSize = 26f
+            textAlign = Paint.Align.CENTER
+            isFakeBoldText = true
+        }
+        c.drawText("ECHOFLOW", size * 0.5f, size * 0.80f, textPaint)
+        cachedCoverBitmap = bmp
+        cachedCoverKey = key
+        return bmp
+    }
+
     private fun updateMetadata() {
         val snap = EchoPlaybackBus.state.value
+        val art = runCatching { getOrCreateCoverBitmap(snap.title) }.getOrNull()
         try {
-            mediaSession?.setMetadata(
-                MediaMetadata.Builder()
-                    .putString(MediaMetadata.METADATA_KEY_TITLE, snap.title.ifBlank { "EchoFlow" })
-                    .putString(MediaMetadata.METADATA_KEY_ARTIST, snap.subtitle.ifBlank { "Echo FM" })
-                    .putLong(MediaMetadata.METADATA_KEY_DURATION, snap.durationMs.toLong())
-                    .build()
-            )
+            val builder = MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, snap.title.ifBlank { "EchoFlow" })
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, snap.subtitle.ifBlank { "Echo FM" })
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, snap.durationMs.toLong())
+            if (art != null) builder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
+            mediaSession?.setMetadata(builder.build())
         } catch (_: Exception) {}
     }
 
@@ -954,20 +925,24 @@ class EchoPlaybackService : Service() {
 
         val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setLargeIcon(runCatching { getOrCreateCoverBitmap(snap.title) }.getOrNull())
             .setContentTitle(snap.title.ifBlank { "EchoFlow 随身听" })
-            .setContentText(snap.sandwichStatus ?: snap.subtitle.ifBlank { "耳机下一曲触发三明治精听" })
+            .setContentText(snap.sandwichStatus ?: snap.companionStatus ?: snap.subtitle.ifBlank { "耳机下一曲触发三明治精听" })
             .setContentIntent(openIntent)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setCategory(Notification.CATEGORY_TRANSPORT)
             .setOngoing(snap.isPlaying)
             .setOnlyAlertOnce(true)
-            .addAction(Notification.Action.Builder(playIcon, playLabel, togglePi).build())
             .addAction(Notification.Action.Builder(android.R.drawable.ic_media_rew, "三明治", sandwichPi).build())
+            .addAction(Notification.Action.Builder(playIcon, playLabel, togglePi).build())
+            .addAction(Notification.Action.Builder(android.R.drawable.ic_media_next, "三明治", sandwichPi).build())
             .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "关闭", stopPi).build())
 
         mediaSession?.sessionToken?.let { token ->
             builder.setStyle(
                 Notification.MediaStyle()
                     .setMediaSession(token)
-                    .setShowActionsInCompactView(0, 1)
+                    .setShowActionsInCompactView(0, 1, 2)
             )
         }
         return builder.build()
@@ -1023,7 +998,6 @@ class EchoPlaybackService : Service() {
 
     private fun stopAndTeardown() {
         prepareTimeoutJob?.cancel()
-        lookaheadJob?.cancel()
         sandwichJob?.cancel()
         companionJob?.cancel()
         autoCacheJob?.cancel()
@@ -1042,7 +1016,6 @@ class EchoPlaybackService : Service() {
             noisyReceiverRegistered = false
         }
         prepareTimeoutJob?.cancel()
-        lookaheadJob?.cancel()
         sandwichJob?.cancel()
         companionJob?.cancel()
         autoCacheJob?.cancel()
@@ -1115,13 +1088,43 @@ class EchoPlaybackService : Service() {
         @Volatile
         private var activeInstance: EchoPlaybackService? = null
 
+        fun setPendingQueue(entries: List<AudioEntryEntity>) {
+            val playable = entries.filter { it.audioPathOrUrl.startsWith("/") || it.audioPathOrUrl.startsWith("http") }
+            if (playable.isNotEmpty()) {
+                pendingQueue = playable
+                activeInstance?.playQueue = playable
+            }
+        }
+
+        fun updateLiveTranscript(audioSource: String, transcriptJson: String) {
+            val svc = activeInstance ?: return
+            if (EchoPlaybackBus.state.value.audioSource != audioSource) return
+            val parsed = svc.parseSegments(transcriptJson)
+            svc.segments = parsed
+            svc.hasBilingualTranscript = parsed.any { it.zh.isNotBlank() }
+            EchoPlaybackBus.update {
+                it.copy(
+                    transcriptJson = transcriptJson,
+                    companionStatus = if (svc.hasBilingualTranscript) null else it.companionStatus
+                )
+            }
+        }
+
         fun loadAndPlay(
             context: Context,
             entry: AudioEntryEntity,
             segmentsJson: String = entry.transcriptJson,
             initialSpeed: Float = 1.0f
         ) {
-            activeInstance?.playQueue = listOf(entry)
+            // 仅当现有队列不包含当前音频时才重置为单曲队列，避免详情页/本地列表误杀自动续播！
+            val curQueue = activeInstance?.playQueue.orEmpty()
+            val pendQueue = pendingQueue
+            if (curQueue.none { it.audioPathOrUrl == entry.audioPathOrUrl } &&
+                pendQueue.none { it.audioPathOrUrl == entry.audioPathOrUrl }
+            ) {
+                activeInstance?.playQueue = listOf(entry)
+                pendingQueue = listOf(entry)
+            }
             val intent = Intent(context, EchoPlaybackService::class.java).apply {
                 action = ACTION_LOAD_AND_PLAY
                 putExtra(EXTRA_ENTRY_ID, entry.id)

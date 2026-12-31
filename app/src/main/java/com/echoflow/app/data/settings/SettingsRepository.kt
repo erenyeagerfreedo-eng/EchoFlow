@@ -139,6 +139,7 @@ data class AppSettings(
     val edgeChineseVoice: String = "zh-CN-XiaoxiaoNeural",
     val buddyPersona: String = BuddyPersona.CAFE_FRIEND.id,
     val captionTranslateMode: String = "OFFLINE_FIRST", // OFFLINE_FIRST, CLOUD_AI
+    val captionBilingual: Boolean = true,
     val voiceId: Int = 2, // KokoroVoice.BELLA in multi-lang v1.0
     val chineseVoiceId: Int = 47, // KokoroChineseVoice.XIAOXIAO
     val podcastHostAId: Int = 2, // Bella (US female)
@@ -180,6 +181,7 @@ class SettingsRepository(private val context: Context) {
         val EDGE_CHINESE_VOICE = stringPreferencesKey("edge_chinese_voice")
         val BUDDY_PERSONA = stringPreferencesKey("buddy_persona")
         val CAPTION_TRANSLATE_MODE = stringPreferencesKey("caption_translate_mode")
+        val CAPTION_BILINGUAL = booleanPreferencesKey("caption_bilingual")
         val VOICE_ID = intPreferencesKey("voice_id")
         val CHINESE_VOICE_ID = intPreferencesKey("chinese_voice_id")
         val PODCAST_HOST_A = intPreferencesKey("podcast_host_a")
@@ -212,6 +214,7 @@ class SettingsRepository(private val context: Context) {
             edgeChineseVoice = prefs[Keys.EDGE_CHINESE_VOICE] ?: "zh-CN-XiaoxiaoNeural",
             buddyPersona = prefs[Keys.BUDDY_PERSONA] ?: BuddyPersona.CAFE_FRIEND.id,
             captionTranslateMode = prefs[Keys.CAPTION_TRANSLATE_MODE] ?: "OFFLINE_FIRST",
+            captionBilingual = prefs[Keys.CAPTION_BILINGUAL] ?: true,
             voiceId = prefs[Keys.VOICE_ID] ?: 2,
             chineseVoiceId = prefs[Keys.CHINESE_VOICE_ID] ?: 47,
             podcastHostAId = prefs[Keys.PODCAST_HOST_A] ?: 2,
@@ -325,6 +328,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setCaptionTranslateMode(mode: String) {
         context.dataStore.edit { it[Keys.CAPTION_TRANSLATE_MODE] = mode }
+    }
+
+    suspend fun setCaptionBilingual(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.CAPTION_BILINGUAL] = enabled }
     }
 
     suspend fun setVoiceId(sid: Int) {

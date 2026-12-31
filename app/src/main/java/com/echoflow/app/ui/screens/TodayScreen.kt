@@ -110,7 +110,6 @@ import com.echoflow.app.data.local.VocabCardEntity
 import com.echoflow.app.data.podcast.AiPodcastGenerator
 import com.echoflow.app.data.remote.AiApiClient
 import com.echoflow.app.data.settings.AppSettings
-import com.echoflow.app.data.settings.HomeStyle
 import com.echoflow.app.service.EchoPlaybackBus
 import com.echoflow.app.ui.components.InsetGroupedSection
 import com.echoflow.app.ui.components.SwipeableDiagnosisStack
@@ -161,7 +160,6 @@ fun TodayScreen(
     val colors = EchoTheme.colors
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val homeStyle = HomeStyle.fromId(settings.homeStyle)
 
     val isSpeaking by tts.isSpeaking.collectAsState()
     val isPreparing by tts.isPreparing.collectAsState()
@@ -343,110 +341,49 @@ fun TodayScreen(
             .fillMaxSize()
             .zAxisPushback(active = showReviewSheet || showStatsSheet)
     ) {
-        Crossfade(
-            targetState = homeStyle,
-            animationSpec = tween(260),
-            label = "home_style_switch"
-        ) { style ->
-            when (style) {
-                HomeStyle.AURORA -> TodayAuroraContent(
-                    isDark = colors.isDark,
-                    greeting = greeting,
-                    dateLabel = shortDateLabel,
-                    heroBadge = heroBadge,
-                    heroTitle = heroTitle,
-                    heroSubtitle = heroSubtitle,
-                    isHeroPlaying = isHeroPlaying,
-                    generatingPodcast = generatingPodcast,
-                    listenedSec = listenedSec,
-                    goalMin = goalMin,
-                    goalProgress = goalProgress,
-                    lifetimeStats = lifetimeStats,
-                    dueCount = dueVocab.size,
-                    latestSnap = latestSnap,
-                    recentVocab = recentVocab,
-                    isSpeaking = isSpeaking,
-                    playingId = playingId,
-                    isLiveCaptionRunning = isLiveCaptionRunning,
-                    onTogglePlay = { togglePodcastPlayback() },
-                    onGeneratePodcast = { generateDualHostPodcast() },
-                    onOpenReview = { openReview() },
-                    onOpenStats = { showStatsSheet = true },
-                    onOpenPhoto = onOpenPhoto,
-                    onOpenListen = onOpenListen,
-                    onOpenLiveCaption = onOpenLiveCaption,
-                    onOpenSettings = onOpenSettings,
-                    onToggleThemeWithReveal = { origin ->
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onToggleThemeWithReveal(origin)
-                    },
-                    onShowAllVocab = { showAllVocabSheet = true },
-                    onSpeakVocab = { card -> speakVocab(card, "vocab_${card.id}") },
-                    onLongPressVocab = { card ->
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        vocabToDelete = card
-                    }
-                )
-
-                HomeStyle.EDITORIAL -> TodayEditorialContent(
-                    isDark = colors.isDark,
-                    greeting = greeting,
-                    dateLabel = shortDateLabel,
-                    heroBadge = if (hasResumeTrack) "CONTINUE · RESUME" else "ECHO FM · DAILY ISSUE",
-                    heroHostLine = if (hasResumeTrack) heroSubtitle else "${hostA.displayName} & ${hostB.displayName} · 每日精听",
-                    heroTitle = heroTitle,
-                    isHeroPlaying = isHeroPlaying,
-                    generatingPodcast = generatingPodcast,
-                    genStatus = genStatus,
-                    listenedSec = listenedSec,
-                    goalMin = goalMin,
-                    lifetimeStats = lifetimeStats,
-                    dueCount = dueVocab.size,
-                    latestSnap = latestSnap,
-                    recentVocab = recentVocab,
-                    isSpeaking = isSpeaking,
-                    playingId = playingId,
-                    isLiveCaptionRunning = isLiveCaptionRunning,
-                    onTogglePlay = { togglePodcastPlayback() },
-                    onGeneratePodcast = { generateDualHostPodcast() },
-                    onOpenReview = { openReview() },
-                    onOpenStats = { showStatsSheet = true },
-                    onOpenPhoto = onOpenPhoto,
-                    onOpenListen = onOpenListen,
-                    onOpenLiveCaption = onOpenLiveCaption,
-                    onOpenSettings = onOpenSettings,
-                    onToggleThemeWithReveal = { origin ->
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onToggleThemeWithReveal(origin)
-                    },
-                    onShowAllVocab = { showAllVocabSheet = true },
-                    onSpeakVocab = { card -> speakVocab(card, "vocab_${card.id}") },
-                    onLongPressVocab = { card ->
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        vocabToDelete = card
-                    }
-                )
+        TodayAuroraContent(
+            isDark = colors.isDark,
+            greeting = greeting,
+            dateLabel = shortDateLabel,
+            heroBadge = heroBadge,
+            heroTitle = heroTitle,
+            heroSubtitle = heroSubtitle,
+            isHeroPlaying = isHeroPlaying,
+            generatingPodcast = generatingPodcast,
+            listenedSec = listenedSec,
+            goalMin = goalMin,
+            goalProgress = goalProgress,
+            lifetimeStats = lifetimeStats,
+            dueCount = dueVocab.size,
+            latestSnap = latestSnap,
+            recentVocab = recentVocab,
+            isSpeaking = isSpeaking,
+            playingId = playingId,
+            isLiveCaptionRunning = isLiveCaptionRunning,
+            onTogglePlay = { togglePodcastPlayback() },
+            onGeneratePodcast = { generateDualHostPodcast() },
+            onOpenReview = { openReview() },
+            onOpenStats = { showStatsSheet = true },
+            onOpenPhoto = onOpenPhoto,
+            onOpenListen = onOpenListen,
+            onOpenLiveCaption = onOpenLiveCaption,
+            onOpenSettings = onOpenSettings,
+            onToggleThemeWithReveal = { origin ->
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onToggleThemeWithReveal(origin)
+            },
+            onShowAllVocab = { showAllVocabSheet = true },
+            onSpeakVocab = { card -> speakVocab(card, "vocab_${card.id}") },
+            onLongPressVocab = { card ->
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                vocabToDelete = card
             }
-        }
+        )
     }
 
-    // 联动弹窗底色（方案 B 下使用暖宣纸 / 哑光炭黑，表里如一）
-    val isEditorial = homeStyle == HomeStyle.EDITORIAL
-    val sheetBg = when {
-        isEditorial && colors.isDark -> Color(0xFF1A1B1E)
-        isEditorial -> Color(0xFFFAF8F4)
-        else -> colors.surface
-    }
-    val sheetCardBg = when {
-        isEditorial && colors.isDark -> Color(0xFF111214)
-        isEditorial -> Color(0xFFF1EDE4)
-        else -> colors.canvas
-    }
-    val sheetAccent = when {
-        isEditorial && colors.isDark -> Color(0xFF8EA8D6)
-        isEditorial -> Color(0xFF1F4B99)
-        else -> colors.cobalt
-    }
+    val sheetBg = colors.surface
+    val sheetCardBg = colors.canvas
+    val sheetAccent = colors.cobalt
 
     // 累计统计弹窗（全历史总听懂时长 + 8 周热力图）
     if (showStatsSheet) {
@@ -481,7 +418,7 @@ fun TodayScreen(
                         Text(
                             text = HonestPlaybackTracker.formatTotalListenDetail(lifetimeStats.totalListenSeconds),
                             color = colors.ink,
-                            fontFamily = if (isEditorial) FontFamily.Serif else FontFamily.SansSerif,
+                            fontFamily = FontFamily.SansSerif,
                             fontSize = 26.sp,
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = (-0.5).sp
@@ -1337,529 +1274,6 @@ private fun TodayAuroraContent(
 
 // =============================================================================
 // 方案 B：静谧杂志纸感流（Kinfolk / Things 3 / Apple Journal）
-// =============================================================================
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun TodayEditorialContent(
-    isDark: Boolean,
-    greeting: String,
-    dateLabel: String,
-    heroBadge: String,
-    heroHostLine: String,
-    heroTitle: String,
-    isHeroPlaying: Boolean,
-    generatingPodcast: Boolean,
-    genStatus: String,
-    listenedSec: Int,
-    goalMin: Int,
-    lifetimeStats: LifetimeStats,
-    dueCount: Int,
-    latestSnap: PhotoSnapEntity?,
-    recentVocab: List<VocabCardEntity>,
-    isSpeaking: Boolean,
-    playingId: String?,
-    isLiveCaptionRunning: Boolean,
-    onTogglePlay: () -> Unit,
-    onGeneratePodcast: () -> Unit,
-    onOpenReview: () -> Unit,
-    onOpenStats: () -> Unit,
-    onOpenPhoto: () -> Unit,
-    onOpenListen: () -> Unit,
-    onOpenLiveCaption: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onToggleThemeWithReveal: (Offset) -> Unit,
-    onShowAllVocab: () -> Unit,
-    onSpeakVocab: (VocabCardEntity) -> Unit,
-    onLongPressVocab: (VocabCardEntity) -> Unit
-) {
-    val bg = if (isDark) Color(0xFF111214) else Color(0xFFF6F4EF)
-    val ink = if (isDark) Color(0xFFEFECE6) else Color(0xFF1C1917)
-    val muted = if (isDark) Color(0xFF9A968E) else Color(0xFF666057)
-    val subtle = if (isDark) Color(0xFF68645E) else Color(0xFF968F84)
-    val rule = if (isDark) Color(0x1FEFECE6) else Color(0x1A1C1917)
-    val ruleStrong = if (isDark) Color(0x3DEFECE6) else Color(0x381C1917)
-    val matBg = if (isDark) Color(0xFF181A1D) else Color(0xFFFAF8F4)
-    val accent = if (isDark) Color(0xFFB78C56) else Color(0xFF9A5B2A)
-    val cobalt = if (isDark) Color(0xFF8EA8D6) else Color(0xFF1F4B99)
-    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    var themeBtnCenter by remember { mutableStateOf(Offset.Zero) }
-    val latestPhotoVocab = remember(recentVocab) { recentVocab.firstOrNull { it.sourceType == "PHOTO" } }
-
-    Box(modifier = Modifier.fillMaxSize().background(bg)) {
-        // 极淡纸张纹理（零性能负担，营造真实刊物质感）
-        PaperGrainCanvas(isDark = isDark, modifier = Modifier.fillMaxSize())
-
-        LazyColumn(
-            contentPadding = PaddingValues(
-                top = statusTop + 12.dp,
-                bottom = 118.dp,
-                start = 22.dp,
-                end = 22.dp
-            ),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            // 印刷报头细线
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "$dateLabel · ECHO",
-                        color = muted,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        letterSpacing = 1.6.sp
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (isLiveCaptionRunning) {
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(cobalt.copy(alpha = 0.14f))
-                                    .clickable(onClick = onOpenLiveCaption),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Subtitles,
-                                    contentDescription = "返回实时字幕",
-                                    tint = cobalt,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .onGloballyPositioned { coords ->
-                                    val pos = coords.positionInRoot()
-                                    themeBtnCenter = Offset(pos.x + coords.size.width / 2f, pos.y + coords.size.height / 2f)
-                                }
-                                .clickable { onToggleThemeWithReveal(themeBtnCenter) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                contentDescription = if (isDark) "切换浅色主题" else "切换深色主题",
-                                tint = muted,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .clickable(onClick = onOpenSettings),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "设置",
-                                tint = muted,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
-                HorizontalDivider(thickness = 0.8.dp, color = ruleStrong)
-                Text(
-                    text = greeting,
-                    color = ink,
-                    fontFamily = FontFamily.Serif,
-                    fontSize = 31.sp,
-                    lineHeight = 36.sp,
-                    letterSpacing = (-0.5).sp,
-                    modifier = Modifier.padding(top = 14.dp, bottom = 16.dp)
-                )
-            }
-
-            // Echo FM 每日杂志封面头条（上下细印刷分割线）
-            item {
-                HorizontalDivider(thickness = 0.7.dp, color = rule)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    // 精致杂志缩略封面（带装订压痕）
-                    Box(
-                        modifier = Modifier
-                            .width(78.dp)
-                            .height(98.dp)
-                            .shadow(
-                                elevation = 10.dp,
-                                shape = RoundedCornerShape(4.dp),
-                                ambientColor = Color.Black.copy(alpha = 0.22f),
-                                spotColor = Color.Black.copy(alpha = 0.25f)
-                            )
-                            .clip(RoundedCornerShape(4.dp))
-                            .border(0.5.dp, ruleStrong, RoundedCornerShape(4.dp))
-                            .clickable(onClick = onTogglePlay)
-                    ) {
-                        MorningBlindsCoverCanvas(modifier = Modifier.fillMaxSize())
-                        // 左侧 5dp 装订压痕
-                        Box(
-                            modifier = Modifier
-                                .padding(start = 5.dp)
-                                .width(3.dp)
-                                .fillMaxHeight()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(
-                                            Color.Black.copy(alpha = 0.18f),
-                                            Color.White.copy(alpha = 0.24f),
-                                            Color.Black.copy(alpha = 0.06f)
-                                        )
-                                    )
-                                )
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier.weight(1f).height(98.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                AnimatedEqBars(color = accent, running = isHeroPlaying)
-                                Text(
-                                    text = heroBadge,
-                                    color = accent,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 9.5.sp,
-                                    letterSpacing = 1.2.sp,
-                                    maxLines = 1
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(5.dp))
-                            Text(
-                                text = heroTitle,
-                                color = ink,
-                                fontFamily = FontFamily.Serif,
-                                fontSize = 18.sp,
-                                lineHeight = 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.clickable(onClick = onTogglePlay)
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = if (generatingPodcast) genStatus else heroHostLine,
-                                color = muted,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .height(30.dp)
-                                    .clip(CircleShape)
-                                    .background(ink)
-                                    .clickable(onClick = onTogglePlay)
-                                    .padding(horizontal = 13.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isHeroPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    tint = bg,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = if (isHeroPlaying) "暂停" else "开听",
-                                    color = bg,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                            Text(
-                                text = if (generatingPodcast) "合成中" else "换一期",
-                                color = muted,
-                                fontSize = 11.5.sp,
-                                textDecoration = TextDecoration.Underline,
-                                modifier = Modifier.clickable(enabled = !generatingPodcast, onClick = onGeneratePodcast)
-                            )
-                            Text(
-                                text = "广场",
-                                color = subtle,
-                                fontSize = 11.5.sp,
-                                modifier = Modifier.clickable(onClick = onOpenListen)
-                            )
-                        }
-                    }
-                }
-                HorizontalDivider(thickness = 0.7.dp, color = rule)
-            }
-
-            // 瑞士排版统计带（极简三栏，零厚重仪表盘盒子）
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    EditorialStatCell(
-                        label = "今日听懂",
-                        value = HonestPlaybackTracker.formatGoalProgress(listenedSec, goalMin).substringBefore(" /"),
-                        unit = "/ ${goalMin}m",
-                        valueColor = ink,
-                        labelColor = subtle,
-                        unitColor = muted,
-                        onClick = onOpenStats,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Box(modifier = Modifier.width(0.6.dp).height(26.dp).background(rule))
-                    EditorialStatCell(
-                        label = "累计总计",
-                        value = HonestPlaybackTracker.formatTotalListenShort(lifetimeStats.totalListenSeconds),
-                        unit = "",
-                        valueColor = ink,
-                        labelColor = subtle,
-                        unitColor = muted,
-                        onClick = onOpenStats,
-                        modifier = Modifier.weight(1f).padding(start = 14.dp)
-                    )
-                    Box(modifier = Modifier.width(0.6.dp).height(26.dp).background(rule))
-                    EditorialStatCell(
-                        label = "待复盘",
-                        value = "$dueCount",
-                        unit = "条",
-                        valueColor = cobalt,
-                        labelColor = subtle,
-                        unitColor = muted,
-                        onClick = onOpenReview,
-                        modifier = Modifier.weight(0.9f).padding(start = 14.dp)
-                    )
-                }
-                HorizontalDivider(thickness = 0.7.dp, color = rule)
-            }
-
-            // Kinfolk 留白相纸框（彻底融入暖纸底，左微缩图 + 右衬线排版 + 墨色直拍按钮）
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 18.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(matBg)
-                        .border(0.6.dp, ruleStrong, RoundedCornerShape(8.dp))
-                        .clickable(onClick = onOpenPhoto)
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(92.dp)
-                            .height(74.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .border(0.5.dp, rule, RoundedCornerShape(4.dp))
-                    ) {
-                        if (latestSnap != null && File(latestSnap.imagePath).exists()) {
-                            val ctx = LocalContext.current
-                            AsyncImage(
-                                model = remember(latestSnap.imagePath) {
-                                    ImageRequest.Builder(ctx)
-                                        .data(File(latestSnap.imagePath))
-                                        .allowHardware(false)
-                                        .build()
-                                },
-                                contentDescription = latestSnap.sceneSummaryEn,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            GinkgoPhotographyCanvas(modifier = Modifier.fillMaxSize())
-                        }
-                    }
-
-                    Column(
-                        modifier = Modifier.weight(1f).height(74.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text(
-                                text = "FIELD NOTE · 拍物识词",
-                                color = accent,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 9.sp,
-                                letterSpacing = 1.2.sp,
-                                maxLines = 1
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = latestPhotoVocab?.word ?: latestSnap?.sceneSummaryEn ?: "Golden Ginkgo",
-                                color = ink,
-                                fontFamily = FontFamily.Serif,
-                                fontStyle = FontStyle.Italic,
-                                fontSize = 15.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = latestPhotoVocab?.zhMeaning ?: "拍一拍记下眼前词",
-                                color = muted,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f).padding(end = 8.dp)
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .height(26.dp)
-                                    .clip(CircleShape)
-                                    .background(ink)
-                                    .padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = bg, modifier = Modifier.size(11.dp))
-                                Text("直拍", color = bg, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 无框纸面印刷排版表达列表
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 24.dp, bottom = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    Text(
-                        text = "COLLECTED · 最近收下",
-                        color = muted,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        letterSpacing = 1.4.sp
-                    )
-                    Text(
-                        text = if (recentVocab.size > 5) "ALL (${recentVocab.size})" else "${recentVocab.size}",
-                        color = subtle,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        modifier = Modifier.clickable(enabled = recentVocab.size > 5, onClick = onShowAllVocab)
-                    )
-                }
-                HorizontalDivider(thickness = 0.7.dp, color = rule)
-            }
-
-            if (recentVocab.isEmpty()) {
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onOpenPhoto)
-                            .padding(vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("拍下第一张生活实景，收集你的词", color = muted, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
-                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = subtle)
-                    }
-                }
-            } else {
-                val shown = recentVocab.take(5)
-                itemsIndexed(shown, key = { _, item -> item.id }) { idx, card ->
-                    val rowPlaying = isSpeaking && playingId == "vocab_${card.id}"
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .combinedClickable(
-                                    onClick = { onSpeakVocab(card) },
-                                    onLongClick = { onLongPressVocab(card) }
-                                )
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                Row(verticalAlignment = Alignment.Bottom) {
-                                    Text(
-                                        text = card.word,
-                                        color = ink,
-                                        fontFamily = FontFamily.Serif,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (card.ipa.isNotBlank()) {
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(card.ipa, color = subtle, fontFamily = FontFamily.Monospace, fontSize = 10.sp, maxLines = 1)
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(card.zhMeaning, color = muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Icon(
-                                imageVector = if (rowPlaying) Icons.Rounded.Pause else Icons.AutoMirrored.Rounded.VolumeUp,
-                                contentDescription = "朗读",
-                                tint = if (rowPlaying) accent else muted,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                        if (idx < shown.lastIndex) {
-                            HorizontalDivider(thickness = 0.6.dp, color = rule)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun EditorialStatCell(
-    label: String,
-    value: String,
-    unit: String,
-    valueColor: Color,
-    labelColor: Color,
-    unitColor: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier.clickable(onClick = onClick)) {
-        Text(label, color = labelColor, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp, letterSpacing = 1.sp)
-        Spacer(modifier = Modifier.height(3.dp))
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, color = valueColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            if (unit.isNotEmpty()) {
-                Spacer(modifier = Modifier.width(3.dp))
-                Text(unit, color = unitColor, fontSize = 11.sp, modifier = Modifier.padding(bottom = 1.dp))
-            }
-        }
-    }
-}
 
 @Composable
 private fun AnimatedEqBars(color: Color, running: Boolean) {

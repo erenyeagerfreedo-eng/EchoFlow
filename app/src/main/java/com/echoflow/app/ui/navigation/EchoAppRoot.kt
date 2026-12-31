@@ -1,7 +1,13 @@
 package com.echoflow.app.ui.navigation
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -101,7 +107,6 @@ import com.echoflow.app.ui.components.GlobalMiniPlayerOverlay
 import com.echoflow.app.data.local.AudioEntryEntity
 import com.echoflow.app.data.local.LifetimeStats
 import com.echoflow.app.data.settings.AppSettings
-import com.echoflow.app.data.settings.HomeStyle
 import com.echoflow.app.ui.screens.BuddySpeakScreen
 import com.echoflow.app.ui.screens.ListenHubScreen
 import com.echoflow.app.ui.screens.LiveCaptionScreen
@@ -153,6 +158,24 @@ fun EchoAppRoot(
     val liveCaptionState by LiveCaptionBus.state.collectAsState()
     val playback by EchoPlaybackBus.state.collectAsState()
     var miniPlayerExpanded by remember { mutableStateOf(false) }
+
+    // Android 13+ 动态申请通知权限，确保系统下拉控制中心与通知栏媒体卡片正常显示
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    var askedNotifOnce by remember { mutableStateOf(false) }
+    LaunchedEffect(playback.audioSource) {
+        if (playback.audioSource.isNotBlank() && !askedNotifOnce && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            askedNotifOnce = true
+            val granted = ContextCompat.checkSelfPermission(
+                app,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            }
+        }
+    }
 
     var showFirstRunApiPrompt by remember { mutableStateOf(false) }
 
@@ -279,13 +302,9 @@ fun EchoAppRoot(
 
     EchoFlowTheme(darkTheme = darkTheme) {
         val colors = EchoTheme.colors
-        val activeHomeStyle = HomeStyle.fromId(settings.homeStyle)
         val isTodayVisible = currentTab == MainTab.TODAY && overlayRoute is OverlayRoute.None
         val targetStatusBg = when {
-            isTodayVisible && activeHomeStyle == HomeStyle.AURORA ->
-                if (darkTheme) Color(0xFF0A0D14) else Color(0xFFF5F6FA)
-            isTodayVisible && activeHomeStyle == HomeStyle.EDITORIAL ->
-                if (darkTheme) Color(0xFF111214) else Color(0xFFF6F4EF)
+            isTodayVisible -> if (darkTheme) Color(0xFF0A0D14) else Color(0xFFF5F6FA)
             else -> colors.canvas
         }
         val animatedStatusBg by animateColorAsState(
@@ -489,12 +508,19 @@ fun EchoAppRoot(
                 }
             }
 
-            // Scrim behind expanded mini-player card
-            if (overlayRoute is OverlayRoute.None && miniPlayerExpanded && playback.audioSource.isNotBlank()) {
+            // Smoothly fading scrim behind expanded mini-player card
+            val scrimAlpha by animateFloatAsState(
+                targetValue = if (overlayRoute is OverlayRoute.None && currentTab != MainTab.PHOTO && miniPlayerExpanded && playback.audioSource.isNotBlank()) {
+                    if (darkTheme) 0.56f else 0.28f
+                } else 0f,
+                animationSpec = tween(220),
+                label = "mini_scrim_alpha"
+            )
+            if (scrimAlpha > 0.01f) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = if (darkTheme) 0.56f else 0.28f))
+                        .background(Color.Black.copy(alpha = scrimAlpha))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
@@ -539,7 +565,6 @@ fun EchoAppRoot(
                     }
                     LiquidGlassBottomNav(
                         currentTab = currentTab,
-                        paperMode = (currentTab == MainTab.TODAY && activeHomeStyle == HomeStyle.EDITORIAL),
                         onSelect = { tab ->
                             miniPlayerExpanded = false
                             currentTab = tab

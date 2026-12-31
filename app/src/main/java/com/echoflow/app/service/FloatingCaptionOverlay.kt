@@ -27,7 +27,8 @@ import kotlin.math.abs
 class FloatingCaptionOverlay(
     private val context: Context,
     private val onCopyAllClick: () -> Int,
-    private val onGrabClick: () -> Unit
+    private val onGrabClick: () -> Unit,
+    private val onToggleBilingualClick: () -> Unit = {}
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -40,13 +41,16 @@ class FloatingCaptionOverlay(
     private var historyScroll: ScrollView? = null
     private var historyTextView: TextView? = null
     private var expandBtn: TextView? = null
+    private var modeBtn: TextView? = null
     private var copyBtn: TextView? = null
     private var grabBtn: TextView? = null
     private var params: WindowManager.LayoutParams? = null
     private var isCollapsed = false
     private var isHistoryExpanded = false
     private var isShowing = false
+    private var isBilingual = true
     private var latestCount = 0
+    private var lastHistoryRendered = ""
 
     private fun dp(v: Float): Int = TypedValue.applyDimension(
         TypedValue.COMPLEX_UNIT_DIP, v, context.resources.displayMetrics
@@ -125,6 +129,7 @@ class FloatingCaptionOverlay(
                 text = "Listening..."
                 setTextColor(Color.parseColor("#F4F7FC"))
                 textSize = 13.5f
+                minLines = 2
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.START
             }
@@ -132,9 +137,11 @@ class FloatingCaptionOverlay(
                 text = ""
                 setTextColor(Color.parseColor("#AEBAD0"))
                 textSize = 11.5f
+                minLines = 1
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
                 setPadding(0, dp(2f), 0, 0)
+                visibility = if (isBilingual) View.VISIBLE else View.GONE
             }
             enView = enTv
             zhView = zhTv
@@ -179,11 +186,26 @@ class FloatingCaptionOverlay(
             }
             grabBtn = grabTv
 
+            val modeTv = TextView(context).apply {
+                text = if (isBilingual) "双语" else "纯英"
+                setTextColor(Color.parseColor("#DCE6FA"))
+                textSize = 10.5f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                background = makePillOutlineBg(false)
+                setPadding(dp(7f), dp(5f), dp(7f), dp(5f))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { rightMargin = dp(4f) }
+                setOnClickListener { onToggleBilingualClick() }
+            }
+            modeBtn = modeTv
+
             val expandTv = TextView(context).apply {
                 text = "全文"
                 setTextColor(Color.parseColor("#AEBAD0"))
                 textSize = 11f
-                setPadding(dp(7f), dp(6f), dp(4f), dp(6f))
+                setPadding(dp(6f), dp(6f), dp(4f), dp(6f))
                 setOnClickListener { toggleHistoryExpanded() }
             }
             expandBtn = expandTv
@@ -195,6 +217,7 @@ class FloatingCaptionOverlay(
                 setPadding(dp(6f), dp(4f), dp(4f), dp(4f))
                 setOnClickListener { toggleCollapse(true) }
             }
+            btnRow.addView(modeTv)
             btnRow.addView(copyTv)
             btnRow.addView(grabTv)
             btnRow.addView(expandTv)
@@ -222,7 +245,7 @@ class FloatingCaptionOverlay(
                 setTextColor(Color.parseColor("#E6ECF7"))
                 textSize = 12.5f
                 setLineSpacing(dp(3f).toFloat(), 1.0f)
-                setTextIsSelectable(true)
+                // 移除 setTextIsSelectable(true)，杜绝每 220ms 刷新文本触发系统焦点重算导致乱跳
             }
             hScroll.addView(hTv)
             historyScroll = hScroll
@@ -271,18 +294,38 @@ class FloatingCaptionOverlay(
         zh: String,
         fullHistoryText: String,
         sentenceCount: Int,
-        sourceLabel: String
+        sourceLabel: String,
+        bilingual: Boolean = true
     ) {
         mainHandler.post {
             if (!isShowing) return@post
             latestCount = sentenceCount
+            isBilingual = bilingual
             badgeView?.text = sourceLabel
+            modeBtn?.text = if (bilingual) "双语" else "纯英"
             enView?.text = en.ifBlank { "Listening..." }
-            zhView?.text = zh
-            zhView?.visibility = if (zh.isBlank()) View.GONE else View.VISIBLE
-            historyTextView?.text = fullHistoryText.ifBlank { "暂无累计字幕" }
-            if (isHistoryExpanded) {
-                historyScroll?.post { historyScroll?.fullScroll(View.FOCUS_DOWN) }
+            zhView?.text = if (bilingual) zh else ""
+            zhView?.visibility = if (bilingual) View.VISIBLE else View.GONE
+
+            val nextHistory = fullHistoryText.ifBlank { "暂无累计字幕" }
+            if (nextHistory != lastHistoryRendered) {
+                val scroll = historyScroll
+                val child = scroll?.getChildAt(0)
+                val wasNearBottom = if (scroll != null && child != null) {
+                    scroll.scrollY + scroll.height >= child.height - dp(40f)
+                } else {
+                    true
+                }
+                lastHistoryRendered = nextHistory
+                historyTextView?.text = nextHistory
+                if (isHistoryExpanded && wasNearBottom && scroll != null) {
+                    scroll.post {
+                        val content = scroll.getChildAt(0)
+                        if (content != null) {
+                            scroll.scrollTo(0, content.height)
+                        }
+                    }
+                }
             }
             if (expandBtn?.text?.toString() != "收起") {
                 expandBtn?.text = if (sentenceCount > 0) "全文($sentenceCount)" else "全文"
@@ -335,7 +378,10 @@ class FloatingCaptionOverlay(
         scroll.visibility = if (isHistoryExpanded) View.VISIBLE else View.GONE
         expandBtn?.text = if (isHistoryExpanded) "收起" else if (latestCount > 0) "全文($latestCount)" else "全文"
         if (isHistoryExpanded) {
-            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+            scroll.post {
+                val content = scroll.getChildAt(0)
+                if (content != null) scroll.scrollTo(0, content.height)
+            }
         }
         val lp = params ?: return
         rootBar?.let { bar ->

@@ -1,14 +1,17 @@
 package com.echoflow.app.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -97,67 +100,66 @@ fun GlobalMiniPlayerOverlay(
     val progress = (playback.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     var showSpeedSlider by remember { mutableStateOf(false) }
 
-    Box(modifier = modifier.fillMaxWidth()) {
-        AnimatedVisibility(
-            visible = !expanded,
-            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
-            exit = fadeOut(tween(120)) + slideOutVertically(tween(180)) { it / 2 }
-        ) {
-            MiniPlayerCollapsedBar(
-                isDark = isDark,
-                title = playback.title.ifBlank { "Echo FM" },
-                bilingualMode = playback.bilingualMode,
-                isPlaying = playback.isPlaying,
-                isLoading = playback.isLoading,
-                progress = progress,
-                statusText = when {
-                    playback.isLoading -> "缓冲中…"
-                    !playback.errorMessage.isNullOrBlank() -> playback.errorMessage
-                    else -> playback.sandwichStatus ?: playback.companionStatus
-                },
-                onExpand = { onExpandedChange(true) },
-                onToggleMode = { EchoPlaybackService.setBilingualMode(context, !playback.bilingualMode) },
-                onTogglePlay = { EchoPlaybackService.togglePlayPause(context) }
-            )
-        }
-
-        AnimatedVisibility(
-            visible = expanded,
-            enter = fadeIn(tween(200)) + slideInVertically(
-                animationSpec = tween(280, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
-                initialOffsetY = { it / 2 }
-            ),
-            exit = fadeOut(tween(140)) + slideOutVertically(tween(220)) { it / 2 }
-        ) {
-            MiniPlayerExpandedCard(
-                isDark = isDark,
-                playback = playback,
-                progress = progress,
-                showSpeedSlider = showSpeedSlider,
-                onCollapse = {
-                    showSpeedSlider = false
-                    onExpandedChange(false)
-                },
-                onSeekFraction = { frac ->
-                    EchoPlaybackService.seekTo(context, (frac * durationMs).toInt())
-                },
-                onSetMode = { bilingual ->
-                    EchoPlaybackService.setBilingualMode(context, bilingual)
-                },
-                onRewind5s = { EchoPlaybackService.rewindSeconds(context, 5) },
-                onTogglePlay = { EchoPlaybackService.togglePlayPause(context) },
-                onTriggerSandwich = { EchoPlaybackService.triggerSandwich(context) },
-                onToggleSpeedSlider = { showSpeedSlider = !showSpeedSlider },
-                onSpeedChange = { newSpeed ->
-                    EchoPlaybackService.setSpeed(context, newSpeed)
-                    onSpeedPersist(newSpeed)
-                },
-                onOpenTranscript = {
-                    showSpeedSlider = false
-                    onExpandedChange(false)
-                    onOpenTranscript()
-                }
-            )
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(spring(dampingRatio = 0.84f, stiffness = 420f))
+    ) {
+        AnimatedContent(
+            targetState = expanded,
+            transitionSpec = {
+                (fadeIn(tween(190))) togetherWith (fadeOut(tween(120)))
+            },
+            label = "mini_player_morph"
+        ) { isExpanded ->
+            if (!isExpanded) {
+                MiniPlayerCollapsedBar(
+                    isDark = isDark,
+                    title = playback.title.ifBlank { "Echo FM" },
+                    bilingualMode = playback.bilingualMode,
+                    isPlaying = playback.isPlaying,
+                    isLoading = playback.isLoading,
+                    progress = progress,
+                    statusText = when {
+                        playback.isLoading -> "缓冲中…"
+                        !playback.errorMessage.isNullOrBlank() -> playback.errorMessage
+                        else -> playback.sandwichStatus ?: playback.companionStatus
+                    },
+                    onExpand = { onExpandedChange(true) },
+                    onToggleMode = { EchoPlaybackService.setBilingualMode(context, !playback.bilingualMode) },
+                    onTogglePlay = { EchoPlaybackService.togglePlayPause(context) }
+                )
+            } else {
+                MiniPlayerExpandedCard(
+                    isDark = isDark,
+                    playback = playback,
+                    progress = progress,
+                    showSpeedSlider = showSpeedSlider,
+                    onCollapse = {
+                        showSpeedSlider = false
+                        onExpandedChange(false)
+                    },
+                    onSeekFraction = { frac ->
+                        EchoPlaybackService.seekTo(context, (frac * durationMs).toInt())
+                    },
+                    onSetMode = { bilingual ->
+                        EchoPlaybackService.setBilingualMode(context, bilingual)
+                    },
+                    onRewind5s = { EchoPlaybackService.rewindSeconds(context, 5) },
+                    onTogglePlay = { EchoPlaybackService.togglePlayPause(context) },
+                    onTriggerSandwich = { EchoPlaybackService.triggerSandwich(context) },
+                    onToggleSpeedSlider = { showSpeedSlider = !showSpeedSlider },
+                    onSpeedChange = { newSpeed ->
+                        EchoPlaybackService.setSpeed(context, newSpeed)
+                        onSpeedPersist(newSpeed)
+                    },
+                    onOpenTranscript = {
+                        showSpeedSlider = false
+                        onExpandedChange(false)
+                        onOpenTranscript()
+                    }
+                )
+            }
         }
     }
 }
@@ -359,7 +361,21 @@ private fun MiniPlayerExpandedCard(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(Unit) {
+                    var totalDrag = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { totalDrag = 0f },
+                        onVerticalDrag = { _, dragAmount ->
+                            if (dragAmount > 0f) totalDrag += dragAmount
+                        },
+                        onDragEnd = {
+                            if (totalDrag > 96f) onCollapse()
+                            totalDrag = 0f
+                        }
+                    )
+                },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {

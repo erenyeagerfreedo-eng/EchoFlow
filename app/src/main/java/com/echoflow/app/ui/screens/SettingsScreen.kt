@@ -61,7 +61,6 @@ import com.echoflow.app.data.remote.ApiCostEstimator
 import com.echoflow.app.data.settings.ApiPreset
 import com.echoflow.app.data.settings.AppSettings
 import com.echoflow.app.data.settings.ChineseTtsEngine
-import com.echoflow.app.data.settings.HomeStyle
 import com.echoflow.app.data.settings.ListeningLevel
 import com.echoflow.app.data.settings.SettingsRepository
 import com.echoflow.app.ui.components.AppleInsetTextFieldRow
@@ -562,20 +561,6 @@ fun SettingsScreen(
                         onSelect = { idx -> scope.launch { settingsRepo.setThemeMode(themeIds[idx]) } }
                     )
                     InsetDivider(indentStart = 0.dp)
-                    Text("首页风格", color = colors.ink, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
-                    val currentHomeStyle = HomeStyle.fromId(settings.homeStyle)
-                    AppleSegmentedControl(
-                        options = listOf("光晕融合", "杂志纸感"),
-                        selectedIndex = if (currentHomeStyle == HomeStyle.EDITORIAL) 1 else 0,
-                        onSelect = { idx ->
-                            scope.launch {
-                                settingsRepo.setHomeStyle(
-                                    if (idx == 1) HomeStyle.EDITORIAL else HomeStyle.AURORA
-                                )
-                            }
-                        }
-                    )
-                    InsetDivider(indentStart = 0.dp)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -633,6 +618,7 @@ private fun ChineseVoicePickerSection(
     val activeEngine = ChineseTtsEngine.fromId(settings.chineseTtsEngine)
     val engineOptions = ChineseTtsEngine.entries
     val selectedIdx = engineOptions.indexOf(activeEngine).coerceAtLeast(0)
+    var testingExternal by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
@@ -752,16 +738,26 @@ private fun ChineseVoicePickerSection(
                                 .height(40.dp)
                                 .clip(CircleShape)
                                 .background(colors.ink)
-                                .clickable {
+                                .clickable(enabled = !testingExternal) {
                                     scope.launch {
-                                        if (targetPkg.isNotBlank()) speaker.reload(targetPkg)
-                                        val ok = speaker.speakBlocking("放松听，刚才那句话的意思很日常。")
-                                        if (!ok) onShowToast("未唤醒外部引擎，请检查后台权限")
+                                        testingExternal = true
+                                        try {
+                                            if (targetPkg.isNotBlank()) speaker.reload(targetPkg)
+                                            val (ok, reason) = speaker.speakBlockingWithReason("放松听，刚才那句话的意思很日常。")
+                                            if (!ok) onShowToast(reason ?: "外部引擎暂不可用")
+                                        } finally {
+                                            testingExternal = false
+                                        }
                                     }
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("试听", color = colors.canvas, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = if (testingExternal) "唤醒中…" else "试听",
+                                color = colors.canvas,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }

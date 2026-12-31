@@ -10,6 +10,35 @@
 
 ---
 
+## [2.1.0] - 2026-12-31
+
+### 精准离线伴读、6 大鲜明板块、控制中心媒体卡与实时字幕升级
+
+- **精准离线中英伴读（VAD 静音谷底切句 + 批量上下文翻译 + 永久存库）**：
+  - 移除旧版易错位、拦腰截断单词的在线 14s 实时乱切逻辑。
+  - 新增 `VadSentenceChunker`（40ms 滑窗 RMS 动态阈值定位说话人换气静音谷底）与 `AudioSliceTranscriber.prepareBilingualTranscript()`（32s 流式低内存解码 + 真实 `MediaCodec` 帧时间戳 + `AiApiClient.translateBatch()` 上下文批量翻译，每 10 句实时写入 Room 并热更新播放服务）。
+  - 在线流默认纯英流畅听（不乱切），本地缓存后点「生成精准双语」即可开启 `50ms` 高精度逐句伴听；三明治救场继续保持在线/离线双可用。
+- **修复 MultiTTS 外部引擎唤醒**：
+  - 将 `AudioAttributes` 与 `UtteranceProgressListener` 移入 `OnInitListener(SUCCESS)` 回调内（并防止同步回调竞态），兼容 ColorOS / OriginOS 等定制系统；
+  - 冷启动等待上限增至 `6s`（期间显示「唤醒中…」且不中途重建杀进程），试听失败时直接提示精确原因与状态码。
+- **系统下拉控制中心 + 通知栏媒体卡片 + 锁屏自动续播**：
+  - Android 13+ 首次播放自动动态申请 `POST_NOTIFICATIONS` 通知权限；
+  - 媒体通知补齐 `VISIBILITY_PUBLIC`、`CATEGORY_TRANSPORT` 与渐变月相封面图，完整显示在系统控制中心、通知栏与锁屏；
+  - 接入 `PARTIAL_WAKE_LOCK` 并修复详情页 / 本地已存列表覆盖播放队列的 Bug，播完一集自动无缝续播下一集。
+- **6 大鲜明播客板块 + 前台自动重探 + 4 态缓存进度环**：
+  - 新增置顶 **`入门慢听`** 板块（零基础 A1 慢速学习向）；重做 **`脱口秀`** 为真正有现场笑声与爆梗的喜剧节目（`Wait Wait... Don't Tell Me!`、`SmartLess`、`Comedy Bang Bang`、`Conan`）；科技新增 `Waveform (MKBHD)`，故事新增 `99% Invisible`；
+  - 全 6 大板块补齐海外独家源（`VOA Learning English`、`BBC The English We Speak`、`BBC Global News`、`No Such Thing As A Fish`、`Lex Fridman`、`This American Life`），监听 `ON_RESUME` 切回前台自动重探网络解锁；
+  - 单集缓存按钮升级为 4 态可视（未缓存云朵 / 实时百分比圆环 / 绿色已存勾选直开离线 / 失败重试）。
+- **实时字幕 3 项升级**：
+  - 顶部及悬浮窗提供极简**单个按钮一键切换 `双语` ⇄ `纯英`**（纯英模式直接跳过翻译，零耗时零费用）；
+  - 展开悬浮窗彻底根治乱跳（固定 `minLines`、移除 `setTextIsSelectable`、仅靠近底部时平滑 `scrollTo` 跟底不抢焦点）；
+  - 录制中停止改为**「停止」（不保存，自动删临时 WAV）**与**「保存入库」**并排双钮，不再强制污染精听库。
+- **精简界面 & 丝滑悬浮播放器**：
+  - 删除「杂志纸感」首页主题及设置项，收敛为默认光晕融合（保留亮/暗圆形扩散切换）；
+  - 全局悬浮播放器重构为单一 `AnimatedContent` + 弹簧形变动画 + 遮罩平滑淡入淡出 + 向下轻滑收起手势。
+
+---
+
 ## [2.0.1] - 2026-12-30
 
 ### 伴听重构 & 中文三引擎语音升级

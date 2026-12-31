@@ -84,12 +84,14 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.echoflow.app.data.audio.ChineseVoiceSpeaker
 import com.echoflow.app.data.audio.TtsSpeaker
+import com.echoflow.app.data.caption.AudioSliceTranscriber
 import com.echoflow.app.data.caption.TranscriptFormatter
 import com.echoflow.app.data.caption.TranscriptSegment
 import com.echoflow.app.data.local.AudioEntryEntity
 import com.echoflow.app.data.local.EchoDao
 import com.echoflow.app.data.local.VocabCardEntity
 import com.echoflow.app.data.podcast.ShadowingRecorder
+import com.echoflow.app.data.remote.AiApiClient
 import com.echoflow.app.data.settings.AppSettings
 import com.echoflow.app.service.EchoPlaybackBus
 import com.echoflow.app.service.EchoPlaybackService
@@ -129,6 +131,10 @@ fun RecordingDetailScreen(
         }
     }
     var segToDelete by remember { mutableStateOf<TranscriptSegment?>(null) }
+    var preparingBilingual by remember { mutableStateOf(false) }
+    var prepProgressPct by remember { mutableIntStateOf(0) }
+    var prepProgressText by remember { mutableStateOf("") }
+    val apiClient = remember { AiApiClient(dao, com.echoflow.app.data.settings.SettingsRepository(context)) }
     val chineseSpeaker = remember { ChineseVoiceSpeaker(context, settings.externalTtsPackage) }
     val isRemoteUrl = entry.audioPathOrUrl.startsWith("http")
     val hasMediaSource = remember(entry.audioPathOrUrl) {
@@ -229,6 +235,9 @@ fun RecordingDetailScreen(
             isRecordingShadow = isRecordingShadow,
             isComparing = isComparing,
             onToggleBilingual = { next ->
+                if (next && isRemoteUrl && segments.isEmpty()) {
+                    onShowToast("请先在播客列表缓存本集，再生成精准双语")
+                }
                 EchoPlaybackService.setBilingualMode(context, next)
             },
             onTogglePlay = {
@@ -347,6 +356,91 @@ fun RecordingDetailScreen(
                 }
             }
         )
+
+        // 本地已缓存但无字幕的音频：显示一键「生成精准双语（供中英伴听）」按钮与进度条
+        if (!isRemoteUrl && hasMediaSource && (segments.isEmpty() || preparingBilingual)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 8.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surface)
+                    .border(0.6.dp, colors.cobalt.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (preparingBilingual) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(prepProgressText.ifBlank { "准备中…" }, color = colors.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                        Text("$prepProgressPct%", color = colors.cobalt, fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { (prepProgressPct / 100f).coerceIn(0f, 1f) },
+                        color = colors.cobalt,
+                        trackColor = colors.surfaceSubtle,
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape)
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("离线精准切句 · 伴听不打断", color = colors.muted, fontSize = 12.sp)
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(colors.cobalt)
+                                .clickable {
+                                    preparingBilingual = true
+                                    prepProgressPct = 1
+                                    prepProgressText = "正在解析真实停顿点…"
+                                    scope.launch {
+                                        val res = AudioSliceTranscriber.prepareBilingualTranscript(
+                                            context = context,
+                                            filePath = entry.audioPathOrUrl,
+                                            settings = settings,
+                                            apiClient = apiClient,
+                                            onProgress = { pct, msg ->
+                                                prepProgressPct = pct
+                                                prepProgressText = msg
+                                            },
+                                            onSegmentsUpdated = { updated ->
+                                                val updatedJson = serializeTranscriptSegments(updated)
+                                                if (entry.id > 0L) {
+                                                    dao.updateAudioTranscript(entry.id, updatedJson)
+                                                }
+                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                                    EchoPlaybackService.updateLiveTranscript(entry.audioPathOrUrl, updatedJson)
+                                                    segments.clear()
+                                                    segments.addAll(updated)
+                                                }
+                                            }
+                                        )
+                                        preparingBilingual = false
+                                        res.fold(
+                                            onSuccess = { all ->
+                                                onShowToast("已生成 ${all.size} 句精准双语，可开启中英伴听")
+                                            },
+                                            onFailure = { err ->
+                                                onShowToast(err.message ?: "生成双语失败")
+                                            }
+                                        )
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text("生成精准双语", color = androidx.compose.ui.graphics.Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
 
         RecordingTranscriptSection(
             segments = segments,
@@ -712,7 +806,7 @@ private fun RecordingTranscriptSection(
                 item {
                     Box(modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
                         Text(
-                            if (isRemoteUrl) "播放中 · 无预设字幕" else "无匹配字幕",
+                            if (isRemoteUrl) "在线纯英播放 · 缓存后可生成精准双语" else "无匹配字幕",
                             color = colors.muted,
                             fontSize = 13.sp
                         )
