@@ -97,6 +97,7 @@ fun GlobalMiniPlayerOverlay(
     onOpenTranscript: () -> Unit,
     onSpeedPersist: (Float) -> Unit,
     onRequestBilingualCache: (() -> Unit)? = null,
+    onOpenFullScreenLyrics: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -173,6 +174,7 @@ fun GlobalMiniPlayerOverlay(
                     onSeekToMs = { targetMs ->
                         EchoPlaybackService.seekTo(context, targetMs)
                     },
+                    onOpenFullScreenLyrics = { onOpenFullScreenLyrics?.invoke() },
                     onRequestCache = { onRequestBilingualCache?.invoke() },
                     onSetMode = { bilingual ->
                         if (bilingual && (!playback.hasBilingualTranscript || isCacheWorking)) {
@@ -349,6 +351,7 @@ private fun MiniPlayerExpandedCard(
     onCollapse: () -> Unit,
     onSeekFraction: (Float) -> Unit,
     onSeekToMs: (Int) -> Unit,
+    onOpenFullScreenLyrics: () -> Unit,
     onRequestCache: () -> Unit,
     onSetMode: (Boolean) -> Unit,
     onRewind5s: () -> Unit,
@@ -374,10 +377,11 @@ private fun MiniPlayerExpandedCard(
         Brush.linearGradient(listOf(Color(0xFF1E2538), Color(0xFF0D111C)))
     }
     val playInk = if (isDark) Color(0xFF16142A) else Color.White
+    // 展开态不再重复显示 companionStatus 中文两行，避免与下方字幕卡重复拥挤
     val liveStatus = when {
         playback.isLoading -> "缓冲中…"
         !playback.errorMessage.isNullOrBlank() -> playback.errorMessage
-        else -> playback.sandwichStatus ?: playback.companionStatus
+        else -> playback.sandwichStatus
     }
     val haptic = LocalHapticFeedback.current
     val expandedPlayInteraction = remember { MutableInteractionSource() }
@@ -458,13 +462,13 @@ private fun MiniPlayerExpandedCard(
             }
         }
 
-        // 音乐软件风双语实时滚动字幕视窗（未缓存时展示单行一键缓存引导）
+        // 清爽单句双语卡（不截断 "..."），轻点进入整屏大字滚动字幕页
         MiniPlayerLyricsBox(
             isDark = isDark,
             transcriptJson = playback.transcriptJson,
             activeSegIdx = playback.activeSegIdx,
             cacheTask = cacheTask,
-            onSeekToMs = onSeekToMs,
+            onOpenFullScreen = onOpenFullScreenLyrics,
             onRequestCache = onRequestCache
         )
 

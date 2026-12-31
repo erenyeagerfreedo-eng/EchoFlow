@@ -50,6 +50,8 @@ class ChineseVoiceSpeaker(context: Context, initialPackage: String = "") {
     private val pending = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val startedSet = ConcurrentHashMap.newKeySet<String>()
     private val synthMutex = Mutex()
+    @Volatile
+    private var externalSupportsFileSynth: Boolean? = null
     private val preCacheLock = Any()
     private val preCacheDir = File(appContext.cacheDir, "tts_pre").apply { mkdirs() }
     private val preCacheMap = LinkedHashMap<String, File>(8, 0.75f, true)
@@ -161,6 +163,7 @@ class ChineseVoiceSpeaker(context: Context, initialPackage: String = "") {
         runCatching { tts?.shutdown() }
         tts = null
         boundPackage = clean
+        externalSupportsFileSynth = null
         initEngine(clean)
     }
 
@@ -233,6 +236,10 @@ class ChineseVoiceSpeaker(context: Context, initialPackage: String = "") {
             return@withContext
         }
         if (getCachedPreFile(key) != null) return@withContext
+        // MultiTTS 若首次试探不支持文件合成则熔断，避免每次白等拖慢或锁死引擎
+        if (engineMode == ChineseTtsEngine.EXTERNAL && externalSupportsFileSynth == false) {
+            return@withContext
+        }
 
         synthMutex.withLock {
             if (getCachedPreFile(key) != null) return@withLock
@@ -244,7 +251,9 @@ class ChineseVoiceSpeaker(context: Context, initialPackage: String = "") {
                     if (targetPkg != boundPackage || (initFinished && (!ready || tts == null))) {
                         reload(targetPkg)
                     }
-                    synthesizeExternalToFileSilent(clean, outFile, timeoutMs = 8000L)
+                    val res = synthesizeExternalToFileSilent(clean, outFile, timeoutMs = 2500L)
+                    externalSupportsFileSynth = res
+                    res
                 }
                 ChineseTtsEngine.EDGE -> EdgeTtsClient.synthesizeToFile(clean, settings.edgeChineseVoice, outFile)
                 ChineseTtsEngine.BUILTIN -> false
@@ -289,7 +298,7 @@ class ChineseVoiceSpeaker(context: Context, initialPackage: String = "") {
                 if (targetPkg != boundPackage || (initFinished && (!ready || tts == null))) {
                     reload(targetPkg)
                 }
-                val (ok, _) = speakBlockingWithReason(clean, startTimeoutMs = 3500L, totalTimeoutMs = 8000L)
+                val (ok, _) = speakBlockingWithReason(clean, startTimeoutMs = 2500L, totalTimeoutMs = 7000L)
                 if (ok) true
                 else if (EdgeTtsClient.speakBlocking(appContext, clean, settings.edgeChineseVoice)) true
                 else kokoroTts?.speakChineseBlocking(clean, settings.chineseVoiceId) == true
@@ -341,75 +350,64 @@ class ChineseVoiceSpeaker(context: Context, initialPackage: String = "") {
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
         }
 
-        // MultiTTS 优先走 synthesizeToFile() + 本进程 MediaPlayer，绕过跨进程音频通道与 AudioFocus 冲突
-        if (isMultiTtsPkg(boundPackage) && allowSynthToFile) {
-            val fileRes = synthMutex.withLock {
-                trySynthesizeToFileAndPlay(engine, clean, params, timeoutMs = 8000L)
-            }
-            if (fileRes.first) return fileRes
-        }
-
+        // 与手机系统设置「试听」完全一致的轻量直调 speak()，由 synthMutex 串行保护防 MultiTTS 并发僵死
         val id = "zh_${UUID.randomUUID()}"
         val deferred = CompletableDeferred<Boolean>()
         pending[id] = deferred
         startedSet.remove(id)
 
-        try {
-            lastErrorDetail = null
-            runCatching { engine.setSpeechRate(1.02f) }
-            val rc = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, params, id)
-            if (rc != TextToSpeech.SUCCESS) {
-                pending.remove(id)
-                if (allowSynthToFile && !isMultiTtsPkg(boundPackage)) {
-                    return trySynthesizeToFileAndPlay(engine, clean, params, 8000L)
+        return synthMutex.withLock {
+            try {
+                lastErrorDetail = null
+                runCatching { engine.setSpeechRate(1.02f) }
+                val rc = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, params, id)
+                if (rc != TextToSpeech.SUCCESS) {
+                    pending.remove(id)
+                    return@withLock false to "外部引擎 speak 返回错误（码 $rc），请确认系统『文字转语音』试听能出声"
                 }
-                return false to "MultiTTS speak 返回错误（码 $rc），请打开 MultiTTS 确认已选定中文音色并试听一次"
-            }
 
-            var elapsed = 0L
-            var started = false
-            while (elapsed < startTimeoutMs) {
-                if (deferred.isCompleted) {
-                    val ok = deferred.getCompleted()
-                    return if (ok) true to null
-                    else false to (lastErrorDetail ?: "引擎合成失败，请确认 MultiTTS 已选中音色")
+                var elapsed = 0L
+                var started = false
+                while (elapsed < startTimeoutMs) {
+                    if (deferred.isCompleted) {
+                        val ok = deferred.getCompleted()
+                        return@withLock if (ok) true to null
+                        else false to (lastErrorDetail ?: "引擎合成失败，请确认已在外部引擎中选中主音色")
+                    }
+                    if (startedSet.contains(id) || runCatching { engine.isSpeaking }.getOrDefault(false)) {
+                        started = true
+                        break
+                    }
+                    delay(100L)
+                    elapsed += 100L
                 }
-                if (startedSet.contains(id) || runCatching { engine.isSpeaking }.getOrDefault(false)) {
-                    started = true
-                    break
-                }
-                delay(120L)
-                elapsed += 120L
-            }
 
-            if (!started) {
+                if (!started) {
+                    pending.remove(id)
+                    startedSet.remove(id)
+                    return@withLock false to "外部引擎响应超时（${startTimeoutMs / 1000.0}s），请先确认手机系统『文字转语音』试听能出声"
+                }
+
+                var speakElapsed = 0L
+                while (speakElapsed < totalTimeoutMs) {
+                    if (deferred.isCompleted) {
+                        val ok = deferred.getCompleted()
+                        return@withLock if (ok) true to null
+                        else false to (lastErrorDetail ?: "引擎合成失败")
+                    }
+                    if (speakElapsed >= 450L && !runCatching { engine.isSpeaking }.getOrDefault(false)) {
+                        return@withLock true to null
+                    }
+                    delay(160L)
+                    speakElapsed += 160L
+                }
+                true to null
+            } catch (t: Throwable) {
+                false to "调用异常：${t.message ?: "未知错误"}"
+            } finally {
                 pending.remove(id)
                 startedSet.remove(id)
-                if (allowSynthToFile && !isMultiTtsPkg(boundPackage)) {
-                    return trySynthesizeToFileAndPlay(engine, clean, params, 8000L)
-                }
-                return false to "MultiTTS 已连接但未返回音频，请打开 MultiTTS 选中中文音色并点击一次内置试听"
             }
-
-            var speakElapsed = 0L
-            while (speakElapsed < totalTimeoutMs) {
-                if (deferred.isCompleted) {
-                    val ok = deferred.getCompleted()
-                    return if (ok) true to null
-                    else false to (lastErrorDetail ?: "引擎合成失败")
-                }
-                if (speakElapsed >= 450L && !runCatching { engine.isSpeaking }.getOrDefault(false)) {
-                    return true to null
-                }
-                delay(200L)
-                speakElapsed += 200L
-            }
-            return true to null
-        } catch (t: Throwable) {
-            return false to "调用异常：${t.message ?: "未知错误"}"
-        } finally {
-            pending.remove(id)
-            startedSet.remove(id)
         }
     }
 

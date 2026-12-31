@@ -19,7 +19,12 @@ data class AsrUpdate(
 /**
  * 100% offline streaming English ASR powered by sherpa-onnx + bundled Zipformer-EN 20M int8.
  */
-class SherpaStreamingAsr(context: Context, private val sampleRate: Int = 16000) {
+class SherpaStreamingAsr(
+    context: Context,
+    private val sampleRate: Int = 16000,
+    minTrailingSilenceSec: Float = 1.0f,
+    maxUtteranceSec: Float = 12.0f
+) {
     private val recognizer: OnlineRecognizer
     private val stream: OnlineStream
     private var floatBuf = FloatArray(1600)
@@ -51,8 +56,8 @@ class SherpaStreamingAsr(context: Context, private val sampleRate: Int = 16000) 
         )
         val endpointConfig = EndpointConfig(
             rule1 = EndpointRule(mustContainNonSilence = false, minTrailingSilence = 2.0f, minUtteranceLength = 0.0f),
-            rule2 = EndpointRule(mustContainNonSilence = true, minTrailingSilence = 1.0f, minUtteranceLength = 0.0f),
-            rule3 = EndpointRule(mustContainNonSilence = false, minTrailingSilence = 0.0f, minUtteranceLength = 12.0f)
+            rule2 = EndpointRule(mustContainNonSilence = true, minTrailingSilence = minTrailingSilenceSec, minUtteranceLength = 0.0f),
+            rule3 = EndpointRule(mustContainNonSilence = false, minTrailingSilence = 0.0f, minUtteranceLength = maxUtteranceSec)
         )
         val config = OnlineRecognizerConfig().apply {
             this.featConfig = featConfig

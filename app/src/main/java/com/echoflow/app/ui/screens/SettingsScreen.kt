@@ -746,6 +746,7 @@ private fun ChineseVoicePickerSection(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         val targetPkg = settings.externalTtsPackage.ifBlank { multiTtsPkg }
+                        val targetLabel = engines.firstOrNull { it.first == targetPkg }?.second ?: "外部引擎"
                         Box(
                             modifier = Modifier
                                 .weight(1.3f)
@@ -758,12 +759,12 @@ private fun ChineseVoicePickerSection(
                                     if (launch != null) {
                                         context.startActivity(launch)
                                     } else {
-                                        onShowToast("未检测到 MultiTTS，请先安装")
+                                        onShowToast("未检测到 $targetLabel，请先安装")
                                     }
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("打开 MultiTTS 换音色", color = colors.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                            Text("打开 $targetLabel", color = colors.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                         }
                         Box(
                             modifier = Modifier

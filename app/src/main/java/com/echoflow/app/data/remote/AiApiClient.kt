@@ -602,7 +602,7 @@ class AiApiClient(
                     put("role", "system")
                     put(
                         "content",
-                        "You receive an ordered JSON array of raw English podcast ASR segments. For each segment using surrounding context: (1) fix punctuation, casing, and obvious homophone/recognition errors into clean natural English (\"en\"), without dropping meaning; (2) translate it into natural, idiomatic Simplified Chinese (\"zh\"). Return ONLY a JSON array of objects [{\"en\":\"...\",\"zh\":\"...\"}] with the EXACT SAME length as the input array. No markdown fences or commentary."
+                        "You receive an ordered JSON array of raw English podcast ASR segments (each ~3-6 seconds). For each segment using surrounding context: (1) fix punctuation, casing, and obvious homophone/recognition errors into clean natural English (\"en\"); (2) write a crisp, natural Simplified Chinese spoken summary/translation (\"zh\") strictly under 18 Chinese characters—drop filler words like 'you know / I mean / like' so it takes under 2 seconds to read aloud during headphone listening. Return ONLY a JSON array [{\"en\":\"...\",\"zh\":\"...\"}] of the EXACT SAME length. No markdown fences or commentary."
                     )
                 })
                 add(buildJsonObject {

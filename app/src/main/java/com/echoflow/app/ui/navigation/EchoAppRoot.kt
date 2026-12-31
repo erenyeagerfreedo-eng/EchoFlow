@@ -109,6 +109,7 @@ import com.echoflow.app.data.update.UpdateInfo
 import com.echoflow.app.service.EchoPlaybackBus
 import com.echoflow.app.ui.components.AppUpdateDialog
 import com.echoflow.app.ui.components.BilingualCacheGuideDialog
+import com.echoflow.app.ui.components.FullScreenLyricsSheet
 import com.echoflow.app.ui.components.GlobalMiniPlayerOverlay
 import com.echoflow.app.ui.components.OfflineModelDialog
 import com.echoflow.app.data.local.AudioEntryEntity
@@ -165,6 +166,7 @@ fun EchoAppRoot(
     val liveCaptionState by LiveCaptionBus.state.collectAsState()
     val playback by EchoPlaybackBus.state.collectAsState()
     var miniPlayerExpanded by remember { mutableStateOf(false) }
+    var showFullScreenLyrics by remember { mutableStateOf(false) }
 
     // Android 13+ 动态申请通知权限，确保系统下拉控制中心与通知栏媒体卡片正常显示
     val notifPermLauncher = rememberLauncherForActivityResult(
@@ -252,8 +254,9 @@ fun EchoAppRoot(
     var autoPlayPodcast by remember { mutableStateOf(false) }
 
     // CRITICAL FIX: System Back button collapses mini-player, then pops overlays & tabs instead of quitting app!
-    BackHandler(enabled = miniPlayerExpanded || overlayRoute !is OverlayRoute.None || currentTab != MainTab.TODAY) {
+    BackHandler(enabled = showFullScreenLyrics || miniPlayerExpanded || overlayRoute !is OverlayRoute.None || currentTab != MainTab.TODAY) {
         when {
+            showFullScreenLyrics -> showFullScreenLyrics = false
             miniPlayerExpanded -> miniPlayerExpanded = false
             overlayRoute !is OverlayRoute.None -> overlayRoute = OverlayRoute.None
             currentTab != MainTab.TODAY -> currentTab = MainTab.TODAY
@@ -644,6 +647,10 @@ fun EchoAppRoot(
                                     showToast("未缓存双语字幕，已切回纯英")
                                     showBilingualCacheGuide = true
                                 }
+                            },
+                            onOpenFullScreenLyrics = {
+                                miniPlayerExpanded = false
+                                showFullScreenLyrics = true
                             }
                         )
                     }
@@ -655,6 +662,21 @@ fun EchoAppRoot(
                         }
                     )
                 }
+            }
+
+            if (showFullScreenLyrics && playback.audioSource.isNotBlank()) {
+                FullScreenLyricsSheet(
+                    playback = playback,
+                    onClose = { showFullScreenLyrics = false },
+                    onToggleMode = { wantBilingual ->
+                        if (wantBilingual && !playback.hasBilingualTranscript) {
+                            com.echoflow.app.service.EchoPlaybackService.setBilingualMode(app, false)
+                            showToast("未缓存双语字幕，已切回纯英")
+                        } else {
+                            com.echoflow.app.service.EchoPlaybackService.setBilingualMode(app, wantBilingual)
+                        }
+                    }
+                )
             }
 
             // iOS-grade push/pop detail screen layer

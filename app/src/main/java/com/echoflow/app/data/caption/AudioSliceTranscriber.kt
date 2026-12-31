@@ -119,9 +119,9 @@ object VadSentenceChunker {
 object TranscriptSegmentMerger {
     fun mergeShortFragments(
         raw: List<TranscriptSegment>,
-        minWords: Int = 4,
-        maxGapMs: Long = 2500L,
-        maxMergedDurationMs: Long = 12_000L
+        minWords: Int = 3,
+        maxGapMs: Long = 1800L,
+        maxMergedDurationMs: Long = 6_500L
     ): List<TranscriptSegment> {
         if (raw.size <= 1) return raw
         val out = mutableListOf<TranscriptSegment>()
@@ -212,6 +212,8 @@ object AudioSliceTranscriber {
     private val asrMutex = Mutex()
     @Volatile
     private var sharedAsr: SherpaStreamingAsr? = null
+    @Volatile
+    private var podcastAsr: SherpaStreamingAsr? = null
 
     private fun getOrCreateAsr(context: Context): SherpaStreamingAsr {
         sharedAsr?.let { return it }
@@ -220,9 +222,24 @@ object AudioSliceTranscriber {
         }
     }
 
+    /** 专用于离线播客短句伴读：停顿 0.45s 即断，单句上限 5.5s，节奏利落不干等 */
+    private fun getOrCreatePodcastAsr(context: Context): SherpaStreamingAsr {
+        podcastAsr?.let { return it }
+        return SherpaStreamingAsr(
+            context = context.applicationContext,
+            sampleRate = TARGET_RATE,
+            minTrailingSilenceSec = 0.45f,
+            maxUtteranceSec = 5.5f
+        ).also {
+            podcastAsr = it
+        }
+    }
+
     fun resetAsr() {
         runCatching { sharedAsr?.release() }
         sharedAsr = null
+        runCatching { podcastAsr?.release() }
+        podcastAsr = null
     }
 
     suspend fun transcribeSlice(
@@ -338,7 +355,7 @@ object AudioSliceTranscriber {
 
             onProgress(2, "连续听译识别中…")
             asrMutex.withLock {
-                val engine = getOrCreateAsr(context)
+                val engine = getOrCreatePodcastAsr(context)
                 engine.forceReset()
 
                 fun emitChunk(chunk: ShortArray, count: Int) {
@@ -454,7 +471,7 @@ object AudioSliceTranscriber {
 
             // 合并过短碎句并吸附到真实换气静音谷底，消灭 "Weak I" 残片与切句漂移
             val mergedRaw = TranscriptSegmentMerger.mergeShortFragments(rawSegments)
-            val merged = SilenceValleySnapper.snapBoundaries(mergedRaw, rmsFrames)
+            val merged = SilenceValleySnapper.snapBoundaries(mergedRaw, rmsFrames, searchWindowMs = 300)
             if (merged.isEmpty()) {
                 return@withContext Result.failure(IllegalStateException("未识别出清晰英文语音"))
             }
