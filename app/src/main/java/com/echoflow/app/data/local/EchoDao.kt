@@ -87,6 +87,12 @@ interface EchoDao {
     @Query("UPDATE audio_entries SET transcriptJson = :transcriptJson WHERE id = :id")
     suspend fun updateAudioTranscript(id: Long, transcriptJson: String)
 
+    @Query("UPDATE audio_entries SET subtitle = :subtitle WHERE id = :id")
+    suspend fun updateAudioSubtitle(id: Long, subtitle: String)
+
+    @Query("SELECT * FROM audio_entries WHERE sourceType = 'RSS' AND audioPathOrUrl LIKE '/%' AND title = :title LIMIT 1")
+    suspend fun findCachedByTitle(title: String): AudioEntryEntity?
+
     @Query("DELETE FROM audio_entries WHERE audioPathOrUrl = :path")
     suspend fun deleteAudioEntryByPath(path: String)
 

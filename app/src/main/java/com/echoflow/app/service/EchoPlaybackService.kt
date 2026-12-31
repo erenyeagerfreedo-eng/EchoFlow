@@ -338,7 +338,7 @@ class EchoPlaybackService : Service() {
             return
         }
 
-        val savedBilingual = EchoPlaybackBus.state.value.bilingualMode
+        val effectiveBilingual = hasBilingualTranscript && EchoPlaybackBus.state.value.bilingualMode
         EchoPlaybackBus.update {
             PlaybackSnapshot(
                 entryId = entryId,
@@ -349,15 +349,50 @@ class EchoPlaybackService : Service() {
                 isLoading = true,
                 durationMs = durationFallback.coerceAtLeast(1000),
                 speed = initialSpeed,
-                bilingualMode = savedBilingual,
+                bilingualMode = effectiveBilingual,
                 hasBilingualTranscript = hasBilingualTranscript,
-                companionStatus = if (savedBilingual && !hasBilingualTranscript) "缓存并生成双语后开启精准伴听" else null
+                companionStatus = null
             )
         }
         serviceScope.launch(Dispatchers.IO) {
             val s = runCatching { SettingsRepository(applicationContext).settingsFlow.first() }.getOrNull()
+            // 若调用方传入空字幕但本地已有该期双语缓存，自动复用
+            if (!hasBilingualTranscript && title.isNotBlank()) {
+                val cached = runCatching {
+                    EchoDatabase.getInstance(applicationContext).echoDao().findCachedByTitle(title)
+                }.getOrNull()
+                if (cached != null && cached.transcriptJson.isNotBlank() && cached.transcriptJson != "[]") {
+                    val cachedSegs = parseSegments(cached.transcriptJson)
+                    if (cachedSegs.any { it.zh.isNotBlank() }) {
+                        kotlinx.coroutines.withContext(Dispatchers.Main) {
+                            if (EchoPlaybackBus.state.value.audioSource == source) {
+                                segments = cachedSegs
+                                hasBilingualTranscript = true
+                                val curPos = EchoPlaybackBus.state.value.positionMs
+                                lastCompanionSegIdx = cachedSegs.indexOfLast { it.endMs <= curPos }
+                                EchoPlaybackBus.update {
+                                    it.copy(
+                                        transcriptJson = cached.transcriptJson,
+                                        hasBilingualTranscript = true,
+                                        bilingualMode = s?.bilingualCompanion ?: true
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if (s != null) {
-                EchoPlaybackBus.update { it.copy(bilingualMode = s.bilingualCompanion) }
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    if (EchoPlaybackBus.state.value.audioSource == source) {
+                        EchoPlaybackBus.update {
+                            it.copy(
+                                hasBilingualTranscript = hasBilingualTranscript,
+                                bilingualMode = hasBilingualTranscript && s.bilingualCompanion
+                            )
+                        }
+                    }
+                }
                 if (s.externalTtsPackage.isNotBlank()) {
                     chineseSpeaker?.reload(s.externalTtsPackage)
                 }
@@ -434,6 +469,7 @@ class EchoPlaybackService : Service() {
                                 try {
                                     if (resumeMs > 0) {
                                         ready.seekTo(resumeMs)
+                                        lastCompanionSegIdx = segments.indexOfLast { it.endMs <= resumeMs }
                                         val ts = PlaybackPositionStore.formatTimestamp(resumeMs.toLong())
                                         EchoPlaybackBus.update {
                                             it.copy(positionMs = resumeMs, companionStatus = "已从 $ts 续播")
@@ -610,11 +646,36 @@ class EchoPlaybackService : Service() {
         if (!enabled) {
             companionJob?.cancel()
             chineseSpeaker?.stop()
+            EchoPlaybackBus.update { it.copy(bilingualMode = false, companionStatus = null) }
+            serviceScope.launch(Dispatchers.IO) {
+                runCatching { SettingsRepository(applicationContext).setBilingualCompanion(false) }
+            }
+            return
         }
-        val hint = if (enabled && !hasBilingualTranscript) "缓存并生成双语后开启精准伴听" else null
-        EchoPlaybackBus.update { it.copy(bilingualMode = enabled, companionStatus = hint) }
+        // 未有双语字幕时：强制弹回纯英，不覆写用户长期偏好
+        if (!hasBilingualTranscript) {
+            companionJob?.cancel()
+            chineseSpeaker?.stop()
+            EchoPlaybackBus.update {
+                it.copy(
+                    bilingualMode = false,
+                    hasBilingualTranscript = false,
+                    companionStatus = null
+                )
+            }
+            return
+        }
+        val curPos = runCatching { mediaPlayer?.currentPosition }.getOrNull() ?: EchoPlaybackBus.state.value.positionMs
+        lastCompanionSegIdx = segments.indexOfLast { it.endMs <= curPos }
+        EchoPlaybackBus.update {
+            it.copy(
+                bilingualMode = true,
+                hasBilingualTranscript = true,
+                companionStatus = null
+            )
+        }
         serviceScope.launch(Dispatchers.IO) {
-            runCatching { SettingsRepository(applicationContext).setBilingualCompanion(enabled) }
+            runCatching { SettingsRepository(applicationContext).setBilingualCompanion(true) }
         }
     }
 
@@ -646,7 +707,7 @@ class EchoPlaybackService : Service() {
         }
     }
 
-    private suspend fun speakChineseHelper(zhText: String) {
+    private suspend fun speakChineseHelper(zhText: String) = kotlinx.coroutines.withContext(Dispatchers.IO) {
         val settings = runCatching { SettingsRepository(applicationContext).settingsFlow.first() }.getOrNull()
         val kokoro = (application as? EchoApplication)?.tts
         if (settings != null) {
@@ -849,8 +910,8 @@ class EchoPlaybackService : Service() {
                                 }
                             }
                         }
-                    } else if (snap.bilingualMode && !hasBilingualTranscript && snap.companionStatus == null && sandwichJob?.isActive != true) {
-                        EchoPlaybackBus.update { it.copy(companionStatus = "缓存并生成双语后开启精准伴听") }
+                    } else if (snap.bilingualMode && !hasBilingualTranscript && sandwichJob?.isActive != true) {
+                        EchoPlaybackBus.update { it.copy(bilingualMode = false, hasBilingualTranscript = false, companionStatus = null) }
                     }
                     val now = System.currentTimeMillis()
                     if (now - lastSavedPosAtMs >= 8_000L && snap.audioSource.isNotBlank() && pos in 5_000..(dur - 15_000).coerceAtLeast(5_000)) {
@@ -1151,16 +1212,47 @@ class EchoPlaybackService : Service() {
         }
 
         fun updateLiveTranscript(audioSource: String, transcriptJson: String) {
+            updateLiveTranscriptForMatch(localPath = audioSource, remoteUrl = audioSource, title = "", transcriptJson = transcriptJson)
+        }
+
+        fun updateLiveTranscriptForMatch(
+            localPath: String,
+            remoteUrl: String,
+            title: String,
+            transcriptJson: String
+        ) {
             val svc = activeInstance ?: return
-            if (EchoPlaybackBus.state.value.audioSource != audioSource) return
+            val snap = EchoPlaybackBus.state.value
+            val matched = (localPath.isNotBlank() && snap.audioSource == localPath) ||
+                (remoteUrl.isNotBlank() && snap.audioSource == remoteUrl) ||
+                (title.isNotBlank() && snap.title == title)
+            if (!matched) return
             val parsed = svc.parseSegments(transcriptJson)
+            val nowHasZh = parsed.any { it.zh.isNotBlank() }
             svc.segments = parsed
-            svc.hasBilingualTranscript = parsed.any { it.zh.isNotBlank() }
+            svc.hasBilingualTranscript = nowHasZh
+            val curPos = runCatching { svc.mediaPlayer?.currentPosition }.getOrNull() ?: snap.positionMs
+            svc.lastCompanionSegIdx = parsed.indexOfLast { it.endMs <= curPos }
+            val activeIdx = parsed.indexOfFirst { curPos in it.startMs..it.endMs }.takeIf { it >= 0 } ?: snap.activeSegIdx
             EchoPlaybackBus.update {
                 it.copy(
                     transcriptJson = transcriptJson,
-                    companionStatus = if (svc.hasBilingualTranscript) null else it.companionStatus
+                    hasBilingualTranscript = nowHasZh,
+                    activeSegIdx = activeIdx,
+                    companionStatus = if (nowHasZh) null else it.companionStatus
                 )
+            }
+            if (nowHasZh) {
+                svc.serviceScope.launch(Dispatchers.IO) {
+                    val preferBilingual = runCatching {
+                        SettingsRepository(svc.applicationContext).settingsFlow.first().bilingualCompanion
+                    }.getOrDefault(true)
+                    if (preferBilingual) {
+                        kotlinx.coroutines.withContext(Dispatchers.Main) {
+                            EchoPlaybackBus.update { it.copy(bilingualMode = true, hasBilingualTranscript = true) }
+                        }
+                    }
+                }
             }
         }
 

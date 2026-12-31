@@ -42,6 +42,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +70,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.echoflow.app.data.podcast.EpisodeCachePipeline
+import com.echoflow.app.data.podcast.EpisodeCacheTask
+import com.echoflow.app.data.podcast.TranscriptHelper
 import com.echoflow.app.service.EchoPlaybackService
 import com.echoflow.app.service.PlaybackSnapshot
 import com.echoflow.app.ui.theme.EchoTheme
@@ -100,6 +104,15 @@ fun GlobalMiniPlayerOverlay(
     val durationMs = playback.durationMs.coerceAtLeast(1000)
     val progress = (playback.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     var showSpeedSlider by remember { mutableStateOf(false) }
+    val allTasks by EpisodeCachePipeline.tasks.collectAsState()
+    val activeCacheTask = remember(allTasks, playback.audioSource, playback.title) {
+        allTasks[playback.audioSource] ?: allTasks.values.firstOrNull { it.title == playback.title && playback.title.isNotBlank() }
+    }
+    val parsedSegs = remember(playback.transcriptJson) { TranscriptHelper.parseSegments(playback.transcriptJson) }
+    val currentSeg = parsedSegs.getOrNull(playback.activeSegIdx)
+    val collapsedLyricLine = if (playback.isPlaying && currentSeg != null) {
+        if (currentSeg.zh.isNotBlank() && playback.bilingualMode) currentSeg.zh else currentSeg.en
+    } else null
 
     Box(
         modifier = modifier
@@ -124,13 +137,14 @@ fun GlobalMiniPlayerOverlay(
                     statusText = when {
                         playback.isLoading -> "缓冲中…"
                         !playback.errorMessage.isNullOrBlank() -> playback.errorMessage
-                        else -> playback.sandwichStatus ?: playback.companionStatus
+                        else -> playback.sandwichStatus ?: playback.companionStatus ?: activeCacheTask?.statusText ?: collapsedLyricLine
                     },
                     onExpand = { onExpandedChange(true) },
                     onToggleMode = {
                         val wantBilingual = !playback.bilingualMode
-                        if (wantBilingual && playback.audioSource.startsWith("http") && !playback.hasBilingualTranscript && onRequestBilingualCache != null) {
-                            onRequestBilingualCache()
+                        if (wantBilingual && !playback.hasBilingualTranscript) {
+                            EchoPlaybackService.setBilingualMode(context, false)
+                            onRequestBilingualCache?.invoke()
                         } else {
                             EchoPlaybackService.setBilingualMode(context, wantBilingual)
                         }
@@ -142,6 +156,7 @@ fun GlobalMiniPlayerOverlay(
                     isDark = isDark,
                     playback = playback,
                     progress = progress,
+                    cacheTask = activeCacheTask,
                     showSpeedSlider = showSpeedSlider,
                     onCollapse = {
                         showSpeedSlider = false
@@ -150,9 +165,14 @@ fun GlobalMiniPlayerOverlay(
                     onSeekFraction = { frac ->
                         EchoPlaybackService.seekTo(context, (frac * durationMs).toInt())
                     },
+                    onSeekToMs = { targetMs ->
+                        EchoPlaybackService.seekTo(context, targetMs)
+                    },
+                    onRequestCache = { onRequestBilingualCache?.invoke() },
                     onSetMode = { bilingual ->
-                        if (bilingual && playback.audioSource.startsWith("http") && !playback.hasBilingualTranscript && onRequestBilingualCache != null) {
-                            onRequestBilingualCache()
+                        if (bilingual && !playback.hasBilingualTranscript) {
+                            EchoPlaybackService.setBilingualMode(context, false)
+                            onRequestBilingualCache?.invoke()
                         } else {
                             EchoPlaybackService.setBilingualMode(context, bilingual)
                         }
@@ -318,9 +338,12 @@ private fun MiniPlayerExpandedCard(
     isDark: Boolean,
     playback: PlaybackSnapshot,
     progress: Float,
+    cacheTask: EpisodeCacheTask?,
     showSpeedSlider: Boolean,
     onCollapse: () -> Unit,
     onSeekFraction: (Float) -> Unit,
+    onSeekToMs: (Int) -> Unit,
+    onRequestCache: () -> Unit,
     onSetMode: (Boolean) -> Unit,
     onRewind5s: () -> Unit,
     onTogglePlay: () -> Unit,
@@ -428,6 +451,16 @@ private fun MiniPlayerExpandedCard(
                 Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "收起", tint = muted, modifier = Modifier.size(18.dp))
             }
         }
+
+        // 音乐软件风双语实时滚动字幕视窗（未缓存时展示单行一键缓存引导）
+        MiniPlayerLyricsBox(
+            isDark = isDark,
+            transcriptJson = playback.transcriptJson,
+            activeSegIdx = playback.activeSegIdx,
+            cacheTask = cacheTask,
+            onSeekToMs = onSeekToMs,
+            onRequestCache = onRequestCache
+        )
 
         // 对称光波进度条
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

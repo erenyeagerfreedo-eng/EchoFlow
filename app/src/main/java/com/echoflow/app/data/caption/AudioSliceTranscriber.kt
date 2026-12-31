@@ -190,10 +190,15 @@ object AudioSliceTranscriber {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         val translator = LiveTranslator(apiClient)
-        val offlineReady = runCatching { translator.isOfflineModelReady() }.getOrDefault(false)
+        var offlineReady = runCatching { translator.isOfflineModelReady() }.getOrDefault(false)
         if (!offlineReady && !settings.hasTextKey()) {
-            translator.close()
-            return@withContext Result.failure(IllegalStateException("请先配置 API Key 或下载离线翻译包"))
+            onProgress(2, "首次准备离线翻译包…")
+            val dl = runCatching { translator.downloadOfflineModel() }.getOrNull()
+            offlineReady = dl?.isSuccess == true
+            if (!offlineReady) {
+                translator.close()
+                return@withContext Result.failure(IllegalStateException("需要联网下载离线翻译包或先配置 API Key"))
+            }
         }
 
         try {

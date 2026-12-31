@@ -96,10 +96,14 @@ import com.echoflow.app.data.audio.ChineseVoiceSpeaker
 import com.echoflow.app.data.audio.TtsSpeaker
 import com.echoflow.app.data.local.AudioEntryEntity
 import com.echoflow.app.data.local.EchoDao
+import com.echoflow.app.data.podcast.CacheTaskPhase
+import com.echoflow.app.data.podcast.EpisodeCachePipeline
 import com.echoflow.app.data.podcast.PodcastCategory
 import com.echoflow.app.data.podcast.PodcastFeed
 import com.echoflow.app.data.podcast.RssEpisode
 import com.echoflow.app.data.podcast.RssPodcastClient
+import com.echoflow.app.data.podcast.TranscriptHelper
+import com.echoflow.app.data.remote.AiApiClient
 import com.echoflow.app.data.settings.AppSettings
 import com.echoflow.app.data.settings.PlaybackPositionStore
 import com.echoflow.app.data.settings.SettingsRepository
@@ -172,9 +176,8 @@ fun ListenHubScreen(
     var feedFetchLimit by remember { mutableIntStateOf(8) }
     val artworkMap = remember { mutableStateMapOf<String, String>() }
     var globalReachable by remember { mutableStateOf(true) }
-    // 4-state cache map: key = ep.audioUrl, value = Pair(progressPercentOrNeg1ForIndet, errorMsgOrNull)
-    val downloadProgressMap = remember { mutableStateMapOf<String, Float>() }
-    val downloadErrorMap = remember { mutableStateMapOf<String, String>() }
+    val cacheTasks by EpisodeCachePipeline.tasks.collectAsState()
+    val apiClient = remember { AiApiClient(dao, settingsRepo) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // 切出去开关梯子回到前台时自动重探，无需重启 App
@@ -649,9 +652,15 @@ fun ListenHubScreen(
                                             val sortedEpisodes = remember(rssEpisodes, settings.playedEpisodeUrls) {
                                                 rssEpisodes.sortedBy { settings.playedEpisodeUrls.contains(it.audioUrl) }
                                             }
-                                            val allEntries = remember(sortedEpisodes) {
+                                            val allEntries = remember(sortedEpisodes, audioEntries) {
                                                 sortedEpisodes.map { ep ->
-                                                    AudioEntryEntity(
+                                                    val localHit = audioEntries.firstOrNull { saved ->
+                                                        saved.sourceType == "RSS" &&
+                                                            saved.audioPathOrUrl.startsWith("/") &&
+                                                            saved.title == ep.title &&
+                                                            File(saved.audioPathOrUrl).exists()
+                                                    }
+                                                    localHit ?: AudioEntryEntity(
                                                         title = ep.title,
                                                         subtitle = "${ep.feedName} · ${ep.durationLabel.ifBlank { ep.pubDate }}",
                                                         sourceType = "RSS",
@@ -770,105 +779,101 @@ fun ListenHubScreen(
                                                                 val resumePrefix = if (!isPlayed && savedPos >= 10_000L) "续播 ${PlaybackPositionStore.formatTimestamp(savedPos)} · " else ""
                                                                 Text(resumePrefix + ep.description.ifBlank { ep.pubDate }, color = colors.muted, fontSize = 12.sp, maxLines = 1)
                                                             }
-                                                            // 4 态缓存图标：未缓存云朵 / 下载中百分比进度环 / 已缓存实心勾 / 失败重试
+                                                            // 4 态一键「缓存 + 同步生成精准双语」按钮：
+                                                            // 未缓存云朵 / 进行中蓝或绿环 / 旧缓存缺双语橙点补生 / 双语已就绪实心绿勾
                                                             val cachedLocalEntry = audioEntries.firstOrNull { saved ->
                                                                 saved.sourceType == "RSS" &&
                                                                     saved.audioPathOrUrl.startsWith("/") &&
-                                                                    saved.title == ep.title
+                                                                    saved.title == ep.title &&
+                                                                    File(saved.audioPathOrUrl).exists()
                                                             }
-                                                            val dlProg = downloadProgressMap[ep.audioUrl]
-                                                            val dlErr = downloadErrorMap[ep.audioUrl]
+                                                            val hasBilingualReady = cachedLocalEntry != null &&
+                                                                TranscriptHelper.hasBilingual(cachedLocalEntry.transcriptJson)
+                                                            val task = cacheTasks[ep.audioUrl]
+                                                            val isWorking = task != null &&
+                                                                (task.phase == CacheTaskPhase.DOWNLOADING || task.phase == CacheTaskPhase.GENERATING)
+                                                            val isErr = task?.phase == CacheTaskPhase.ERROR
+                                                            val ringColor = if (task?.phase == CacheTaskPhase.GENERATING) Color(0xFF059669) else colors.cobalt
                                                             Box(
                                                                 modifier = Modifier
                                                                     .size(44.dp)
                                                                     .clip(CircleShape)
-                                                                    .clickable(enabled = dlProg == null) {
-                                                                        if (cachedLocalEntry != null) {
+                                                                    .clickable(enabled = !isWorking) {
+                                                                        if (hasBilingualReady && cachedLocalEntry != null) {
                                                                             onOpenAudioDetail(cachedLocalEntry)
                                                                             return@clickable
                                                                         }
-                                                                        downloadErrorMap.remove(ep.audioUrl)
-                                                                        downloadProgressMap[ep.audioUrl] = -1f
-                                                                        scope.launch {
-                                                                            val dest = File(context.filesDir, "podcasts/rss_${System.currentTimeMillis()}.mp3")
-                                                                            val dlRes = RssPodcastClient.downloadAudio(
-                                                                                url = ep.audioUrl,
-                                                                                destFile = dest,
-                                                                                proxyBase = settings.podcastProxyUrl,
-                                                                                onProgress = { written, total ->
-                                                                                    val frac = if (total > 0L) (written.toFloat() / total.toFloat()).coerceIn(0.01f, 1f) else -1f
-                                                                                    downloadProgressMap[ep.audioUrl] = frac
-                                                                                }
-                                                                            )
-                                                                            downloadProgressMap.remove(ep.audioUrl)
-                                                                            dlRes.fold(
-                                                                                onSuccess = { file ->
-                                                                                    dao.insertAudioEntry(
-                                                                                        AudioEntryEntity(
-                                                                                            title = ep.title,
-                                                                                            subtitle = "${ep.feedName} · 已离线",
-                                                                                            sourceType = "RSS",
-                                                                                            audioPathOrUrl = file.absolutePath,
-                                                                                            coverColorInt = 0xFF1F2937.toInt(),
-                                                                                            durationMs = 360_000L,
-                                                                                            transcriptJson = "[]"
-                                                                                        )
-                                                                                    )
-                                                                                    onShowToast("已离线缓存，点开可生成精准双语")
-                                                                                },
-                                                                                onFailure = { err ->
-                                                                                    downloadErrorMap[ep.audioUrl] = err.message ?: "缓存失败"
-                                                                                    onShowToast(err.message ?: "缓存失败")
-                                                                                }
-                                                                            )
-                                                                        }
+                                                                        onShowToast(
+                                                                            if (cachedLocalEntry != null) "正在补生双语伴读字幕…"
+                                                                            else "正在缓存并同步生成双语伴读…"
+                                                                        )
+                                                                        EpisodeCachePipeline.enqueueCacheAndBilingual(
+                                                                            context = context,
+                                                                            dao = dao,
+                                                                            settings = settings,
+                                                                            apiClient = apiClient,
+                                                                            title = ep.title,
+                                                                            feedName = ep.feedName,
+                                                                            remoteUrl = ep.audioUrl,
+                                                                            existingLocalEntry = cachedLocalEntry,
+                                                                            onToast = onShowToast
+                                                                        )
                                                                     },
                                                                 contentAlignment = Alignment.Center
                                                             ) {
                                                                 when {
-                                                                    cachedLocalEntry != null -> {
-                                                                        Icon(
-                                                                            imageVector = Icons.Rounded.CheckCircle,
-                                                                            contentDescription = "已缓存",
-                                                                            tint = Color(0xFF059669),
-                                                                            modifier = Modifier.size(21.dp)
-                                                                        )
-                                                                    }
-                                                                    dlProg != null && dlProg >= 0f -> {
+                                                                    isWorking && task != null && task.progress >= 0f -> {
                                                                         CircularProgressIndicator(
-                                                                            progress = { dlProg },
-                                                                            color = colors.cobalt,
+                                                                            progress = { task.progress },
+                                                                            color = ringColor,
                                                                             trackColor = colors.surfaceSubtle,
                                                                             strokeWidth = 2.4.dp,
                                                                             modifier = Modifier.size(28.dp)
                                                                         )
                                                                         Text(
-                                                                            text = "${(dlProg * 100).toInt()}",
-                                                                            color = colors.cobalt,
+                                                                            text = "${(task.progress * 100).toInt()}",
+                                                                            color = ringColor,
                                                                             fontFamily = FontFamily.Monospace,
                                                                             fontSize = 8.5.sp,
                                                                             fontWeight = FontWeight.Bold
                                                                         )
                                                                     }
-                                                                    dlProg != null -> {
+                                                                    isWorking -> {
                                                                         CircularProgressIndicator(
-                                                                            color = colors.cobalt,
+                                                                            color = ringColor,
                                                                             strokeWidth = 2.2.dp,
                                                                             modifier = Modifier.size(22.dp)
                                                                         )
                                                                     }
-                                                                    dlErr != null -> {
+                                                                    hasBilingualReady -> {
+                                                                        Icon(
+                                                                            imageVector = Icons.Rounded.CheckCircle,
+                                                                            contentDescription = "双语已就绪",
+                                                                            tint = Color(0xFF059669),
+                                                                            modifier = Modifier.size(21.dp)
+                                                                        )
+                                                                    }
+                                                                    isErr -> {
                                                                         Icon(
                                                                             imageVector = Icons.Rounded.Refresh,
-                                                                            contentDescription = "重试缓存",
+                                                                            contentDescription = "重试缓存双语",
                                                                             tint = colors.danger,
+                                                                            modifier = Modifier.size(20.dp)
+                                                                        )
+                                                                    }
+                                                                    cachedLocalEntry != null -> {
+                                                                        // 已有音频但尚未生成双语字幕：点一下自动补齐
+                                                                        Icon(
+                                                                            imageVector = Icons.Rounded.AutoAwesome,
+                                                                            contentDescription = "生成双语",
+                                                                            tint = Color(0xFFD97706),
                                                                             modifier = Modifier.size(20.dp)
                                                                         )
                                                                     }
                                                                     else -> {
                                                                         Icon(
                                                                             imageVector = Icons.Rounded.CloudDownload,
-                                                                            contentDescription = "缓存",
+                                                                            contentDescription = "缓存并生成双语",
                                                                             tint = colors.cobalt,
                                                                             modifier = Modifier.size(20.dp)
                                                                         )

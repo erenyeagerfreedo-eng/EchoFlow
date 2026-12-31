@@ -1,10 +1,10 @@
 {
-  "versionName": "2.2.0",
-  "versionCode": 31,
-  "title": "EchoFlow v2.2.0",
-  "notes": "- APK 瘦身 65%（314 MB → 110 MB），离线语音包改为首次按需下载且升级永不重复下载\n- 更新与模型下载全部升级支持 HTTP Range 断点续传\n- 单集播放自动精确断点续播，播客节目支持左上角星标置顶\n- 在线播客开启「中英伴听」自动弹出「一键缓存并去生成」引导\n- 设置页新增「本地备份（导出/恢复）」「离线语音包」「复制诊断信息」与阿里云百炼直达链接\n- 个人复盘新增通勤「盲听模式」，拍立得小组件自动轮播往日生词",
-  "apkUrl": "https://github.com/erenyeagerfreedo-eng/EchoFlow/releases/download/v2.2.0/EchoFlow-v2.2.0.apk",
-  "sizeBytes": 115062079,
+  "versionName": "2.2.1",
+  "versionCode": 32,
+  "title": "EchoFlow v2.2.1",
+  "notes": "- 缓存按钮升级为「下载 MP3 + 同步生成精准双语 + 热注入播放器」一站完成\n- 播客列表点播放优先走本地已缓存双语条目，旧缓存缺双语支持一键补齐\n- 修复无双语字幕时仍显示「中英」的 Bug，未缓存点击自动弹回纯英并提示\n- 悬浮播放器新增音乐软件级双语实时滚动字幕（点击任意句直接跳播）\n- 无 API Key 且首次使用离线翻译时自动拉取 ML Kit 翻译包",
+  "apkUrl": "https://github.com/erenyeagerfreedo-eng/EchoFlow/releases/download/v2.2.1/EchoFlow-v2.2.1.apk",
+  "sizeBytes": 115143991,
   "mirrorPrefixes": [
     "https://gh.catmak.name/",
     "https://ghproxy.net/"
@@ -13,5 +13,5 @@
     "https://gh.catmak.name/",
     "https://ghproxy.net/"
   ],
-  "publishedAt": "2026-12-31T13:32:00Z"
+  "publishedAt": "2026-12-31T13:39:00Z"
 }

@@ -631,7 +631,18 @@ fun EchoAppRoot(
                             onSpeedPersist = { newSpeed ->
                                 scope.launch { app.settings.setTtsSpeed(newSpeed) }
                             },
-                            onRequestBilingualCache = { showBilingualCacheGuide = true }
+                            onRequestBilingualCache = {
+                                val task = com.echoflow.app.data.podcast.EpisodeCachePipeline.taskFor(
+                                    playback.audioSource,
+                                    playback.title
+                                )
+                                if (task != null && task.phase != com.echoflow.app.data.podcast.CacheTaskPhase.ERROR) {
+                                    showToast("正在后台生成双语（${task.statusText}），已暂切回纯英")
+                                } else {
+                                    showToast("未缓存双语字幕，已自动切回纯英")
+                                    showBilingualCacheGuide = true
+                                }
+                            }
                         )
                     }
                     LiquidGlassBottomNav(

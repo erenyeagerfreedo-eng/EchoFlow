@@ -235,10 +235,13 @@ fun RecordingDetailScreen(
             isRecordingShadow = isRecordingShadow,
             isComparing = isComparing,
             onToggleBilingual = { next ->
-                if (next && isRemoteUrl && segments.isEmpty()) {
-                    onShowToast("请先在播客列表缓存本集，再生成精准双语")
+                val hasZh = segments.any { it.zh.isNotBlank() }
+                if (next && !hasZh) {
+                    EchoPlaybackService.setBilingualMode(context, false)
+                    onShowToast("当前单集未缓存双语字幕，已自动切回纯英")
+                } else {
+                    EchoPlaybackService.setBilingualMode(context, next)
                 }
-                EchoPlaybackService.setBilingualMode(context, next)
             },
             onTogglePlay = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -416,7 +419,12 @@ fun RecordingDetailScreen(
                                                     dao.updateAudioTranscript(entry.id, updatedJson)
                                                 }
                                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                                    EchoPlaybackService.updateLiveTranscript(entry.audioPathOrUrl, updatedJson)
+                                                    EchoPlaybackService.updateLiveTranscriptForMatch(
+                                                        localPath = entry.audioPathOrUrl,
+                                                        remoteUrl = entry.audioPathOrUrl,
+                                                        title = entry.title,
+                                                        transcriptJson = updatedJson
+                                                    )
                                                     segments.clear()
                                                     segments.addAll(updated)
                                                 }
