@@ -1,10 +1,10 @@
 {
-  "versionName": "2.2.2",
-  "versionCode": 33,
-  "title": "EchoFlow v2.2.2",
-  "notes": "- 根治 MultiTTS 10s 超时：不覆写音色槽位，优先 synthesizeToFile 绕过跨进程通道并支持预合成\n- 全引擎提前 2 句后台预合成中文，英文一停 < 30ms 直接开口\n- 连续流式识别 + 波形静音谷底吸附 + AI 上下文润色翻译（告别 Weak I 碎句）\n- 下一句精准归位防切词 + 切回纯英 < 50ms 瞬切不卡死 + 严格双语门禁\n- 悬浮播放器歌词圆角高亮底衬，详情页新增「重生成双语」按钮",
-  "apkUrl": "https://github.com/erenyeagerfreedo-eng/EchoFlow/releases/download/v2.2.2/EchoFlow-v2.2.2.apk",
-  "sizeBytes": 115176755,
+  "versionName": "2.2.3",
+  "versionCode": 34,
+  "title": "EchoFlow v2.2.3",
+  "notes": "- 修复检查更新因 jsDelivr 12h 边缘缓存导致的延迟，优先走 gh.catmak.name / raw.githubusercontent.com 实时源\n- 包含 v2.2.2 全部核心修复（MultiTTS synthesizeToFile 预合成、静音谷底吸附、瞬切纯英/中英不卡死）",
+  "apkUrl": "https://github.com/erenyeagerfreedo-eng/EchoFlow/releases/download/v2.2.3/EchoFlow-v2.2.3.apk",
+  "sizeBytes": 115193151,
   "mirrorPrefixes": [
     "https://gh.catmak.name/",
     "https://ghproxy.net/"
@@ -13,5 +13,5 @@
     "https://gh.catmak.name/",
     "https://ghproxy.net/"
   ],
-  "publishedAt": "2026-12-31T14:01:00Z"
+  "publishedAt": "2026-12-31T14:23:00Z"
 }

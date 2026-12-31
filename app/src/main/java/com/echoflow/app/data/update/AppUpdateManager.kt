@@ -96,12 +96,19 @@ object AppUpdateManager {
         "https://ghproxy.net/"
     )
 
-    val MANIFEST_URLS = listOf(
+    val REALTIME_MANIFEST_URLS = listOf(
+        "https://gh.catmak.name/https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/latest.json",
+        "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/latest.json",
+        "https://ghproxy.net/https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/latest.json"
+    )
+
+    val FALLBACK_CDN_URLS = listOf(
         "https://cdn.jsdelivr.net/gh/$REPO_OWNER/$REPO_NAME@main/latest.json",
         "https://gcore.jsdelivr.net/gh/$REPO_OWNER/$REPO_NAME@main/latest.json",
-        "https://fastly.jsdelivr.net/gh/$REPO_OWNER/$REPO_NAME@main/latest.json",
-        "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/latest.json"
+        "https://fastly.jsdelivr.net/gh/$REPO_OWNER/$REPO_NAME@main/latest.json"
     )
+
+    val MANIFEST_URLS = REALTIME_MANIFEST_URLS + FALLBACK_CDN_URLS
 
     const val GITHUB_RELEASE_API =
         "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
@@ -231,32 +238,40 @@ object AppUpdateManager {
         currentVersionCode: Int
     ): Result<UpdateInfo?> = withContext(Dispatchers.IO) {
         var lastError: Throwable? = null
-        var parsed: UpdateInfo? = null
+        var best: UpdateInfo? = null
 
-        for (manifestUrl in MANIFEST_URLS) {
-            currentCoroutineContext().ensureActive()
-            val urlWithBust = if (manifestUrl.contains('?')) {
-                "$manifestUrl&t=${System.currentTimeMillis() / 60_000L}"
-            } else {
-                "$manifestUrl?t=${System.currentTimeMillis() / 60_000L}"
+        fun consider(candidate: UpdateInfo) {
+            val cur = best
+            if (cur == null || VersionComparator.isNewer(candidate.versionName, cur.versionName, candidate.versionCode, cur.versionCode)) {
+                best = candidate
             }
-            val body = fetchText(urlWithBust)
-            body.onSuccess { raw ->
-                parseLatestJson(raw)?.let { parsed = it }
-            }.onFailure { lastError = it }
-            if (parsed != null) break
         }
 
-        if (parsed == null) {
+        // 1. 优先走实时源（0 秒同步，彻底消除 jsDelivr 12h 边缘缓存延迟）
+        for (manifestUrl in REALTIME_MANIFEST_URLS) {
+            currentCoroutineContext().ensureActive()
+            val urlWithBust = "$manifestUrl?t=${System.currentTimeMillis()}"
+            fetchText(urlWithBust)
+                .onSuccess { raw -> parseLatestJson(raw)?.let(::consider) }
+                .onFailure { lastError = it }
+            if (best != null) break
+        }
+
+        // 2. 实时源全部不可达时，遍历兜底 CDN 与 GitHub API 并取版本号最高者
+        if (best == null) {
+            for (manifestUrl in FALLBACK_CDN_URLS) {
+                currentCoroutineContext().ensureActive()
+                fetchText("$manifestUrl?t=${System.currentTimeMillis()}")
+                    .onSuccess { raw -> parseLatestJson(raw)?.let(::consider) }
+                    .onFailure { lastError = it }
+            }
             currentCoroutineContext().ensureActive()
             fetchText(GITHUB_RELEASE_API, githubApi = true)
-                .onSuccess { raw ->
-                    parsed = parseGithubReleaseJson(raw)
-                }
+                .onSuccess { raw -> parseGithubReleaseJson(raw)?.let(::consider) }
                 .onFailure { lastError = it }
         }
 
-        val info = parsed ?: return@withContext Result.failure(
+        val info = best ?: return@withContext Result.failure(
             lastError ?: IOException("暂无法获取更新信息")
         )
         if (VersionComparator.isNewer(info.versionName, currentVersionName, info.versionCode, currentVersionCode)) {

@@ -10,6 +10,16 @@
 
 ---
 
+## [2.2.3] - 2026-12-31
+
+### 彻底消灭更新检查 12 小时 CDN 缓存延迟
+
+- **实时源优先（`AppUpdateManager`）**：
+  - 将检查顺序改为优先访问实时 `latest.json`（`gh.catmak.name` 镜像 → `raw.githubusercontent.com` → `ghproxy.net`），彻底告别 `jsDelivr` 默认 `s-maxage=43200`（12 小时）缓存延迟；
+  - 实时源全部不可达时再回退 `jsDelivr` CDN 与 GitHub Releases API，并在兜底源中取版本号最高者。
+
+---
+
 ## [2.2.2] - 2026-12-31
 
 ### 方案 A 完整版：MultiTTS 专属修复、预合成零卡顿、静音谷底吸附与瞬切不卡死

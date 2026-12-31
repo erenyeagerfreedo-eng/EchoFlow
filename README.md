@@ -8,7 +8,7 @@
 
 ## 直接下载安装（推荐）
 
-无需自己编译，前往 [GitHub Releases](https://github.com/erenyeagerfreedo-eng/EchoFlow/releases) 下载最新 **`EchoFlow-v2.2.2.apk`**（约 **110 MB**，离线模型包支持首次按需断点续传下载）：
+无需自己编译，前往 [GitHub Releases](https://github.com/erenyeagerfreedo-eng/EchoFlow/releases) 下载最新 **`EchoFlow-v2.2.3.apk`**（约 **110 MB**，离线模型包支持首次按需断点续传下载）：
 
 - **轻量安装包**：`v2.2.0` 起已将 `Zipformer-EN 20M int8`（36.5 MB）与 `kokoro-int8-multi-lang-v1_0`（126.9 MB）拆为独立资源包 `models-v1`，后续应用内更新不再重复下载大模型。
 - **零成本离线功能**：母语播客随身听、耳机三明治精听、系统音/外界音实时双语字幕、中英离线发音全部**不需要任何 API Key** 即可免费使用。
@@ -73,7 +73,8 @@ Windows 中文路径环境下可直接使用仓库根目录的 `build-apk.ps1`�
 
 完整演进记录见 [CHANGELOG.md](./CHANGELOG.md)：
 
-- **v2.2.2**（当前稳定版）：MultiTTS 专属修复（`synthesizeToFile` 绕过音频通道 + 不覆写音色槽位）、全引擎提前 2 句预合成（< 30ms 出声）、连续流式识别 + 静音谷底吸附 + AI 润色翻译、切换纯英/中英瞬切不卡死、下一句精准归位防切词与歌词高亮底衬。
+- **v2.2.3**（当前稳定版）：检查更新改为优先走 `gh.catmak.name` / `raw.githubusercontent.com` 实时源，彻底消除 `jsDelivr` 12 小时缓存延迟。
+- **v2.2.2**：MultiTTS 专属修复（`synthesizeToFile` 绕过音频通道 + 不覆写音色槽位）、全引擎提前 2 句预合成（< 30ms 出声）、连续流式识别 + 静音谷底吸附 + AI 润色翻译、切换纯英/中英瞬切不卡死、下一句精准归位防切词与歌词高亮底衬。
 - **v2.2.1**：一键缓存同步生成精准中英伴读、RSS 列表优先走本地双语条目、未缓存点「中英」自动弹回纯英并提示、悬浮播放器内置音乐软件级双语实时滚动字幕。
 - **v2.2.0**：离线语音包外置瘦身（314 MB → 110 MB）、HTTP `Range` 断点续传、单集精确断点续播、播客星标置顶、未缓存中英伴听一键引导、本地一键备份/恢复、通勤盲听复习、拍立得小组件智能轮播与一键复制诊断信息。
 - **v2.1.1**：零成本应用内自更新（`latest.json` + jsDelivr 国内直连 + 可热切下载镜像 + 实时进度条 + 签名一致无损覆盖安装 + 自动清理旧缓存包）。
