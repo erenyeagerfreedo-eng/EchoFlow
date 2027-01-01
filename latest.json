@@ -1,10 +1,10 @@
 {
-  "versionName": "2.2.7",
-  "versionCode": 38,
-  "title": "EchoFlow v2.2.7",
-  "notes": "- 修复 MultiTTS 超时刹停或用户打断后误切 Edge/Kokoro 重读同一句的问题\n- 三明治救场 finally 增加 seekEpoch 守卫，连按两次三明治不再相互清状态或重置 0.75x 慢速\n- 切到「口语老友」Tab 自动隐藏底部悬浮播放器与遮罩，并修复软键盘弹出时的底部空白\n- 口语老友语音播完回调统一切回主线程，消除后台线程改 UI 状态的竞态\n- 精听详情页进度条同步改为拖动预览、松手一次性精准跳转\n- 悬浮播放器下拉收起手势补全 rememberUpdatedState",
-  "apkUrl": "https://github.com/erenyeagerfreedo-eng/EchoFlow/releases/download/v2.2.7/EchoFlow-v2.2.7.apk",
-  "sizeBytes": 116172593,
+  "versionName": "2.3.0",
+  "versionCode": 39,
+  "title": "EchoFlow v2.3.0",
+  "notes": "- 接入阿里云百炼 paraformer-v2 单词级毫秒精准断句 API（15 分钟约 ¥0.07），支持国内直连 URL 与本地/海外临时上传，彻底解决吞词与半句截断，并完整保留 MultiTTS 外置音色\n- 无百炼 Key 或云端暂不可用时优雅降级本地 Zipformer-EN 离线识别；有百炼 Key 时无需先下载 36MB 离线识别包即可直接生成精准双语\n- 根治三明治功能偶尔不说中文：修复 stoppedByUser 状态残留屏蔽兜底引擎、MultiTTS 首响放宽至 4s 并补全 Edge 兜底、修复异步 seekTo 竞态导致阶段提前跳出、阶段 2 等待超时放宽至 7.5s",
+  "apkUrl": "https://github.com/erenyeagerfreedo-eng/EchoFlow/releases/download/v2.3.0/EchoFlow-v2.3.0.apk",
+  "sizeBytes": 115389759,
   "mirrorPrefixes": [
     "https://gh.catmak.name/",
     "https://ghproxy.net/"
@@ -13,5 +13,5 @@
     "https://gh.catmak.name/",
     "https://ghproxy.net/"
   ],
-  "publishedAt": "2026-12-31T15:57:27Z"
+  "publishedAt": "2027-01-01T15:14:03Z"
 }

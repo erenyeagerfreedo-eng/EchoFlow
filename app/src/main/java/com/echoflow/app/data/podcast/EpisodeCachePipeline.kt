@@ -7,6 +7,7 @@ import com.echoflow.app.data.caption.TranscriptSegment
 import com.echoflow.app.data.local.AudioEntryEntity
 import com.echoflow.app.data.local.EchoDao
 import com.echoflow.app.data.remote.AiApiClient
+import com.echoflow.app.data.remote.DashScopeAsrClient
 import com.echoflow.app.data.settings.AppSettings
 import com.echoflow.app.service.EchoPlaybackService
 import kotlinx.coroutines.CoroutineScope
@@ -196,8 +197,9 @@ object EpisodeCachePipeline {
 
             val readyEntry = localEntry!!
 
-            // 阶段 2：无缝自动生成精准双语时间轴并热注入当前播放器
-            if (!OfflineModelManager.isAsrReady(appCtx) &&
+            // 阶段 2：无缝自动生成精准双语时间轴并热注入当前播放器（有百炼 Key 时无需本地 36MB 识别包）
+            if (!DashScopeAsrClient.isAvailable(settings) &&
+                !OfflineModelManager.isAsrReady(appCtx) &&
                 !OfflineModelManager.hasBundledAsset(appCtx, "asr-en", "encoder.int8.onnx")
             ) {
                 dao.updateAudioSubtitle(readyEntry.id, "$feedName · 已离线（缺识别包）")
@@ -226,6 +228,8 @@ object EpisodeCachePipeline {
                 filePath = readyEntry.audioPathOrUrl,
                 settings = settings,
                 apiClient = apiClient,
+                remoteUrl = remoteUrl,
+                dao = dao,
                 onProgress = { pct, msg ->
                     updateTask(
                         key,

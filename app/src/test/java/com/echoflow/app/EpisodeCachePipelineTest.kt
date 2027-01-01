@@ -8,6 +8,7 @@ import com.echoflow.app.data.caption.TranscriptSegment
 import com.echoflow.app.data.caption.TranscriptSegmentMerger
 import com.echoflow.app.data.podcast.CacheTaskPhase
 import com.echoflow.app.data.podcast.TranscriptHelper
+import com.echoflow.app.data.remote.ParaformerTranscriptParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -153,5 +154,66 @@ class EpisodeCachePipelineTest {
         assertTrue(shortMs >= 7_500L)
         assertTrue(longMs > 15_000L)
         assertEquals(28_000L, hugeMs)
+    }
+
+    @Test
+    fun paraformerParserBuildsWordLevelSegmentsAndSplitsLongRunOnSentences() {
+        val raw = """
+            {
+              "transcripts": [
+                {
+                  "channel_id": 0,
+                  "sentences": [
+                    {
+                      "begin_time": 100,
+                      "end_time": 4200,
+                      "text": "I met Dr. Smith yesterday. He laughed so hard.",
+                      "words": [
+                        {"begin_time": 100, "end_time": 250, "text": "I", "punctuation": ""},
+                        {"begin_time": 260, "end_time": 480, "text": "met", "punctuation": ""},
+                        {"begin_time": 500, "end_time": 760, "text": "Dr", "punctuation": "."},
+                        {"begin_time": 780, "end_time": 1150, "text": "Smith", "punctuation": ""},
+                        {"begin_time": 1160, "end_time": 1700, "text": "yesterday", "punctuation": "."},
+                        {"begin_time": 1820, "end_time": 2000, "text": "He", "punctuation": ""},
+                        {"begin_time": 2020, "end_time": 2500, "text": "laughed", "punctuation": ""},
+                        {"begin_time": 2520, "end_time": 2800, "text": "so", "punctuation": ""},
+                        {"begin_time": 2820, "end_time": 3400, "text": "hard", "punctuation": "."}
+                      ]
+                    },
+                    {
+                      "begin_time": 4500,
+                      "end_time": 10200,
+                      "text": "When we finally walked out onto the stage, everyone stood up immediately and cheered.",
+                      "words": [
+                        {"begin_time": 4500, "end_time": 4900, "text": "When", "punctuation": ""},
+                        {"begin_time": 4920, "end_time": 5300, "text": "we", "punctuation": ""},
+                        {"begin_time": 5320, "end_time": 6000, "text": "finally", "punctuation": ""},
+                        {"begin_time": 6020, "end_time": 6700, "text": "walked", "punctuation": ""},
+                        {"begin_time": 6720, "end_time": 7200, "text": "out", "punctuation": ""},
+                        {"begin_time": 7220, "end_time": 7700, "text": "onto", "punctuation": ""},
+                        {"begin_time": 7720, "end_time": 8000, "text": "the", "punctuation": ""},
+                        {"begin_time": 8020, "end_time": 8500, "text": "stage", "punctuation": ","},
+                        {"begin_time": 8750, "end_time": 9200, "text": "everyone", "punctuation": ""},
+                        {"begin_time": 9220, "end_time": 9500, "text": "stood", "punctuation": ""},
+                        {"begin_time": 9520, "end_time": 9750, "text": "up", "punctuation": ""},
+                        {"begin_time": 9770, "end_time": 10200, "text": "cheered", "punctuation": "."}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val segs = ParaformerTranscriptParser.parseTranscriptionJson(raw)
+        assertEquals(4, segs.size)
+        // Dr. 缩写不被切开
+        assertEquals("I met Dr. Smith yesterday.", segs[0].en)
+        assertEquals(100L, segs[0].startMs)
+        assertEquals(1760L, segs[0].endMs) // gap 120ms midpoint
+        assertEquals("He laughed so hard.", segs[1].en)
+        assertEquals(1820L, segs[1].startMs)
+        // 长句超过 3.6s 后在逗号处精准切分
+        assertEquals("When we finally walked out onto the stage,", segs[2].en)
+        assertEquals("everyone stood up cheered.", segs[3].en)
     }
 }

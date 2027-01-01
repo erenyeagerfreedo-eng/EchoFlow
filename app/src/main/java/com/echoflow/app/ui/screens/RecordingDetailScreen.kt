@@ -413,6 +413,7 @@ fun RecordingDetailScreen(
                                             filePath = entry.audioPathOrUrl,
                                             settings = settings,
                                             apiClient = apiClient,
+                                            dao = dao,
                                             onProgress = { pct, msg ->
                                                 prepProgressPct = pct
                                                 prepProgressText = msg

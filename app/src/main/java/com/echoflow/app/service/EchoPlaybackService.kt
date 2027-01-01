@@ -780,7 +780,10 @@ class EchoPlaybackService : Service() {
         if (settings != null) {
             val ok = chineseSpeaker?.playPreSynthesizedOrSpeak(zhText, settings, kokoro) == true
             if (!ok) {
-                kokoro?.speakChineseBlocking(zhText, settings.chineseVoiceId)
+                val kokoroOk = runCatching { kokoro?.speakChineseBlocking(zhText, settings.chineseVoiceId) == true }.getOrDefault(false)
+                if (!kokoroOk) {
+                    runCatching { com.echoflow.app.data.audio.EdgeTtsClient.speakBlocking(applicationContext, zhText, settings.edgeChineseVoice) }
+                }
             }
         } else {
             val neuralDone = runCatching { kokoro?.speakChineseBlocking(zhText, 47) == true }.getOrDefault(false)
@@ -910,14 +913,18 @@ class EchoPlaybackService : Service() {
                 }
             }
 
-            suspend fun waitUntilPositionOrCap(endPosMs: Int, maxWaitMs: Long) {
+            suspend fun waitUntilPositionOrCap(startPosMs: Int, endPosMs: Int, minPlayMs: Long, maxWaitMs: Long) {
                 var elapsed = 0L
+                var enteredWindow = false
                 while (isActive && elapsed < maxWaitMs) {
                     delay(50L)
                     elapsed += 50L
-                    if (elapsed >= 450L) {
-                        val pos = runCatching { mp.currentPosition }.getOrDefault(0)
-                        val playing = runCatching { mp.isPlaying }.getOrDefault(false)
+                    val pos = runCatching { mp.currentPosition }.getOrDefault(0)
+                    val playing = runCatching { mp.isPlaying }.getOrDefault(false)
+                    if (!enteredWindow && (pos in (startPosMs - 600)..(endPosMs - 200) || elapsed >= 1_200L)) {
+                        enteredWindow = true
+                    }
+                    if (enteredWindow && elapsed >= minPlayMs) {
                         if (pos >= endPosMs - 40 || !playing) break
                     }
                 }
@@ -940,14 +947,16 @@ class EchoPlaybackService : Service() {
                     updateSessionState()
                 } catch (_: Exception) {}
                 waitUntilPositionOrCap(
-                    targetEndMs,
-                    (segDuration / 0.75f).toLong().coerceIn(2_400L, 11_000L) + 600L
+                    startPosMs = startMs,
+                    endPosMs = targetEndMs,
+                    minPlayMs = ((segDuration / 0.75f) * 0.55f).toLong().coerceIn(900L, 2_400L),
+                    maxWaitMs = (segDuration / 0.75f).toLong().coerceIn(2_400L, 11_000L) + 600L
                 )
 
                 // Phase 2: 暂停英文，完整准确播报中文翻译
                 try { mp.pause() } catch (_: Exception) {}
                 delay(150L)
-                val resolved = withTimeoutOrNull(5_500L) { zhDeferred.await() } ?: Pair("", "")
+                val resolved = withTimeoutOrNull(7_500L) { zhDeferred.await() } ?: Pair("", "")
                 val zhText = resolved.second.trim()
                 if (zhText.isNotBlank()) {
                     EchoPlaybackBus.update {
@@ -967,7 +976,7 @@ class EchoPlaybackService : Service() {
                         val revealed = if (seg != null && segIdx >= 0) it.revealedSegIndices + segIdx else it.revealedSegIndices
                         it.copy(
                             isPlaying = false,
-                            sandwichStatus = "三明治 2/3 · 音频缓冲中，稍后再试",
+                            sandwichStatus = "三明治 2/3 · 未缓存该段，建议点缓存开启精准双语",
                             revealedSegIndices = revealed
                         )
                     }
@@ -989,8 +998,10 @@ class EchoPlaybackService : Service() {
                 } catch (_: Exception) {}
                 lastCompanionSegIdx = if (segIdx >= 0) segIdx else segments.indexOfLast { it.endMs <= targetEndMs }
                 waitUntilPositionOrCap(
-                    targetEndMs,
-                    (segDuration / originalSpeed).toLong().coerceIn(1_800L, 8_500L) + 600L
+                    startPosMs = startMs,
+                    endPosMs = targetEndMs,
+                    minPlayMs = ((segDuration / originalSpeed) * 0.55f).toLong().coerceIn(700L, 2_000L),
+                    maxWaitMs = (segDuration / originalSpeed).toLong().coerceIn(1_800L, 8_500L) + 600L
                 )
                 if (isActive && seekEpoch == myEpoch && runCatching { mp.isPlaying }.getOrDefault(false)) {
                     completedPhase3 = true

@@ -5,7 +5,9 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import com.echoflow.app.data.audio.OfflineModelManager
+import com.echoflow.app.data.local.EchoDao
 import com.echoflow.app.data.remote.AiApiClient
+import com.echoflow.app.data.remote.DashScopeAsrClient
 import com.echoflow.app.data.settings.AppSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -442,6 +444,8 @@ object AudioSliceTranscriber {
         settings: AppSettings,
         apiClient: AiApiClient,
         maxDurationMs: Long = 3_600_000L,
+        remoteUrl: String? = null,
+        dao: EchoDao? = null,
         onProgress: (Int, String) -> Unit,
         onSegmentsUpdated: suspend (List<TranscriptSegment>) -> Unit
     ): Result<List<TranscriptSegment>> = withContext(Dispatchers.IO) {
@@ -449,9 +453,10 @@ object AudioSliceTranscriber {
         if (!file.exists() || file.length() < 16 * 1024L) {
             return@withContext Result.failure(IllegalStateException("本地音频文件不存在"))
         }
-        if (!OfflineModelManager.isAsrReady(context) &&
-            !OfflineModelManager.hasBundledAsset(context, "asr-en", "encoder.int8.onnx")
-        ) {
+        val hasLocalAsr = OfflineModelManager.isAsrReady(context) ||
+            OfflineModelManager.hasBundledAsset(context, "asr-en", "encoder.int8.onnx")
+        val canUseCloudAsr = DashScopeAsrClient.isAvailable(settings)
+        if (!canUseCloudAsr && !hasLocalAsr) {
             return@withContext Result.failure(IllegalStateException("请先在设置中下载离线英文字幕识别包（约 36 MB）"))
         }
 
@@ -471,191 +476,218 @@ object AudioSliceTranscriber {
         }
 
         try {
-            extractor.setDataSource(file.absolutePath)
-            var trackIndex = -1
-            var trackFormat: MediaFormat? = null
-            for (i in 0 until extractor.trackCount) {
-                val fmt = extractor.getTrackFormat(i)
-                val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
-                if (mime.startsWith("audio/")) {
-                    trackIndex = i
-                    trackFormat = fmt
-                    break
-                }
-            }
-            if (trackIndex < 0 || trackFormat == null) {
-                return@withContext Result.failure(IllegalStateException("未找到音轨"))
-            }
-            val mime = trackFormat.getString(MediaFormat.KEY_MIME)
-                ?: return@withContext Result.failure(IllegalStateException("未知音频格式"))
-            val totalDurUs = runCatching { trackFormat.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L)
-            val totalDurMs = (totalDurUs / 1000L).coerceAtMost(maxDurationMs).coerceAtLeast(1000L)
-
-            extractor.selectTrack(trackIndex)
-            codec = MediaCodec.createDecoderByType(mime)
-            codec.configure(trackFormat, null, null, 0)
-            codec.start()
-
-            var sampleRate = trackFormat.getIntegerOrDefault(MediaFormat.KEY_SAMPLE_RATE, 44100)
-            var channelCount = trackFormat.getIntegerOrDefault(MediaFormat.KEY_CHANNEL_COUNT, 1)
-
-            val rawSegments = mutableListOf<TranscriptSegment>()
             val rmsFrames = ArrayList<Float>(4096)
-            val rmsFrameSamples = (TARGET_RATE * 40 / 1000).coerceAtLeast(160)
-            var rmsAccSq = 0.0
-            var rmsAccCount = 0
-            val feedStep = TARGET_RATE / 5 // 200ms continuous chunk
-            val pendingSamples = ShortArray(feedStep)
-            var pendingLen = 0
-            var streamTimeMs = 0L
-            var segStartMs = 0L
-            var lastPartialText = ""
-            var lastPctReport = 0
+            var usedCloudAsr = false
+            var merged: List<TranscriptSegment> = emptyList()
 
-            val info = MediaCodec.BufferInfo()
-            var inputDone = false
-            var outputDone = false
-            val maxUs = maxDurationMs * 1000L
-
-            onProgress(2, "连续听译识别中…")
-            asrMutex.withLock {
-                val engine = getOrCreatePodcastAsr(context)
-                engine.forceReset()
-                var smoothRms = 1200.0
-
-                fun emitChunk(chunk: ShortArray, count: Int) {
-                    if (count <= 0) return
-                    var sumSq = 0.0
-                    for (i in 0 until count) {
-                        val v = chunk[i].toDouble()
-                        sumSq += v * v
+            if (canUseCloudAsr) {
+                val cloudRes = DashScopeAsrClient.transcribeWithWordTimestamps(
+                    file = file,
+                    remoteUrl = remoteUrl,
+                    settings = settings,
+                    dao = dao,
+                    onProgress = onProgress
+                )
+                val cloudSegs = cloudRes.getOrNull()
+                if (!cloudSegs.isNullOrEmpty()) {
+                    merged = cloudSegs
+                    usedCloudAsr = true
+                } else {
+                    if (!hasLocalAsr) {
+                        val errMsg = cloudRes.exceptionOrNull()?.message ?: "云端识别失败，请稍后重试"
+                        return@withContext Result.failure(IllegalStateException(errMsg))
                     }
-                    val chunkRms = sqrt(sumSq / count)
-                    smoothRms = smoothRms * 0.85 + chunkRms * 0.15
-
-                    val upd = engine.feedPcm(chunk, count)
-                    val chunkEndMs = streamTimeMs + (count.toLong() * 1000L / TARGET_RATE)
-                    if (upd.text.isNotBlank()) {
-                        if (lastPartialText.isBlank()) segStartMs = streamTimeMs
-                        lastPartialText = upd.text
-                    }
-                    val segDur = chunkEndMs - segStartMs
-                    val hitMicroPause = segDur >= 3_200L && chunkRms < maxOf(320.0, smoothRms * 0.55)
-                    val hitHardCap = segDur >= 4_500L
-                    if ((upd.isEndpoint || hitMicroPause || hitHardCap) && lastPartialText.isNotBlank()) {
-                        if (!upd.isEndpoint) {
-                            engine.forceReset()
-                        }
-                        val endMs = chunkEndMs.coerceAtLeast(segStartMs + 900L)
-                        rawSegments.add(TranscriptSegment(startMs = segStartMs, endMs = endMs, en = lastPartialText, zh = ""))
-                        lastPartialText = ""
-                        segStartMs = chunkEndMs
-                    }
-                    streamTimeMs = chunkEndMs
-                }
-
-                while (!outputDone) {
-                    if (!inputDone) {
-                        val inIdx = codec.dequeueInputBuffer(8_000L)
-                        if (inIdx >= 0) {
-                            val inBuf = codec.getInputBuffer(inIdx)
-                            if (inBuf != null) {
-                                val size = extractor.readSampleData(inBuf, 0)
-                                val sampleTimeUs = extractor.sampleTime
-                                if (size < 0 || sampleTimeUs > maxUs) {
-                                    codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                    inputDone = true
-                                } else {
-                                    codec.queueInputBuffer(inIdx, 0, size, sampleTimeUs, 0)
-                                    extractor.advance()
-                                }
-                            }
-                        }
-                    }
-
-                    val outIdx = codec.dequeueOutputBuffer(info, 8_000L)
-                    when {
-                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                            val newFmt = codec.outputFormat
-                            sampleRate = newFmt.getIntegerOrDefault(MediaFormat.KEY_SAMPLE_RATE, sampleRate)
-                            channelCount = newFmt.getIntegerOrDefault(MediaFormat.KEY_CHANNEL_COUNT, channelCount)
-                        }
-                        outIdx >= 0 -> {
-                            val outBuf = codec.getOutputBuffer(outIdx)
-                            if (outBuf != null && info.size > 0) {
-                                val frameMs = (info.presentationTimeUs / 1000L).coerceAtLeast(0L)
-                                if (streamTimeMs == 0L && frameMs > 0L) {
-                                    streamTimeMs = frameMs
-                                    segStartMs = frameMs
-                                }
-                                outBuf.position(info.offset)
-                                outBuf.limit(info.offset + info.size)
-                                val shortBuf = outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                                val rawShorts = ShortArray(shortBuf.remaining())
-                                shortBuf.get(rawShorts)
-
-                                val mono = mixToMono(rawShorts, channelCount)
-                                val resampled = resampleLinear(mono, sampleRate, TARGET_RATE)
-                                // 同步采样 40ms RMS 能量（10 分钟仅 < 60KB 内存），供静音谷底吸附
-                                for (s in resampled) {
-                                    val sd = s.toDouble()
-                                    rmsAccSq += sd * sd
-                                    rmsAccCount++
-                                    if (rmsAccCount >= rmsFrameSamples) {
-                                        rmsFrames.add(sqrt(rmsAccSq / rmsAccCount).toFloat())
-                                        rmsAccSq = 0.0
-                                        rmsAccCount = 0
-                                    }
-                                }
-                                var offset = 0
-                                while (offset < resampled.size) {
-                                    val take = minOf(feedStep - pendingLen, resampled.size - offset)
-                                    System.arraycopy(resampled, offset, pendingSamples, pendingLen, take)
-                                    pendingLen += take
-                                    offset += take
-                                    if (pendingLen == feedStep) {
-                                        emitChunk(pendingSamples, feedStep)
-                                        pendingLen = 0
-                                    }
-                                }
-                                val pct = ((streamTimeMs.toFloat() / totalDurMs.toFloat()) * 60f).toInt().coerceIn(2, 60)
-                                if (pct >= lastPctReport + 4) {
-                                    lastPctReport = pct
-                                    onProgress(pct, "连续听译识别中… $pct%")
-                                }
-                            }
-                            codec.releaseOutputBuffer(outIdx, false)
-                            if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                                outputDone = true
-                            }
-                        }
-                    }
-                }
-
-                if (pendingLen > 0) emitChunk(pendingSamples, pendingLen)
-                // 冲刷尾部未触发静音端点的最后一句话
-                val silenceTail = ShortArray((TARGET_RATE * 0.8f).toInt())
-                emitChunk(silenceTail, silenceTail.size)
-                if (lastPartialText.isNotBlank()) {
-                    rawSegments.add(
-                        TranscriptSegment(
-                            startMs = segStartMs,
-                            endMs = streamTimeMs.coerceAtLeast(segStartMs + 900L),
-                            en = lastPartialText,
-                            zh = ""
-                        )
-                    )
+                    onProgress(5, "云端暂不可用，切回本地离线识别…")
                 }
             }
 
-            // 合并过短碎句并吸附到真实换气静音谷底，消灭 "Weak I" 残片与切句漂移
-            val mergedRaw = TranscriptSegmentMerger.mergeShortFragments(
-                rawSegments,
-                minWords = 3,
-                maxGapMs = 1_200L,
-                maxMergedDurationMs = 4_200L
-            )
-            val merged = SilenceValleySnapper.snapBoundaries(mergedRaw, rmsFrames, searchWindowMs = 300)
+            if (!usedCloudAsr) {
+                extractor.setDataSource(file.absolutePath)
+                var trackIndex = -1
+                var trackFormat: MediaFormat? = null
+                for (i in 0 until extractor.trackCount) {
+                    val fmt = extractor.getTrackFormat(i)
+                    val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                    if (mime.startsWith("audio/")) {
+                        trackIndex = i
+                        trackFormat = fmt
+                        break
+                    }
+                }
+                if (trackIndex < 0 || trackFormat == null) {
+                    return@withContext Result.failure(IllegalStateException("未找到音轨"))
+                }
+                val mime = trackFormat.getString(MediaFormat.KEY_MIME)
+                    ?: return@withContext Result.failure(IllegalStateException("未知音频格式"))
+                val totalDurUs = runCatching { trackFormat.getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L)
+                val totalDurMs = (totalDurUs / 1000L).coerceAtMost(maxDurationMs).coerceAtLeast(1000L)
+
+                extractor.selectTrack(trackIndex)
+                codec = MediaCodec.createDecoderByType(mime)
+                codec.configure(trackFormat, null, null, 0)
+                codec.start()
+
+                var sampleRate = trackFormat.getIntegerOrDefault(MediaFormat.KEY_SAMPLE_RATE, 44100)
+                var channelCount = trackFormat.getIntegerOrDefault(MediaFormat.KEY_CHANNEL_COUNT, 1)
+
+                val rawSegments = mutableListOf<TranscriptSegment>()
+                val rmsFrameSamples = (TARGET_RATE * 40 / 1000).coerceAtLeast(160)
+                var rmsAccSq = 0.0
+                var rmsAccCount = 0
+                val feedStep = TARGET_RATE / 5 // 200ms continuous chunk
+                val pendingSamples = ShortArray(feedStep)
+                var pendingLen = 0
+                var streamTimeMs = 0L
+                var segStartMs = 0L
+                var lastPartialText = ""
+                var lastPctReport = 0
+
+                val info = MediaCodec.BufferInfo()
+                var inputDone = false
+                var outputDone = false
+                val maxUs = maxDurationMs * 1000L
+
+                onProgress(2, "连续听译识别中…")
+                asrMutex.withLock {
+                    val engine = getOrCreatePodcastAsr(context)
+                    engine.forceReset()
+                    var smoothRms = 1200.0
+
+                    fun emitChunk(chunk: ShortArray, count: Int) {
+                        if (count <= 0) return
+                        var sumSq = 0.0
+                        for (i in 0 until count) {
+                            val v = chunk[i].toDouble()
+                            sumSq += v * v
+                        }
+                        val chunkRms = sqrt(sumSq / count)
+                        smoothRms = smoothRms * 0.85 + chunkRms * 0.15
+
+                        val upd = engine.feedPcm(chunk, count)
+                        val chunkEndMs = streamTimeMs + (count.toLong() * 1000L / TARGET_RATE)
+                        if (upd.text.isNotBlank()) {
+                            if (lastPartialText.isBlank()) segStartMs = streamTimeMs
+                            lastPartialText = upd.text
+                        }
+                        val segDur = chunkEndMs - segStartMs
+                        val hitMicroPause = segDur >= 3_200L && chunkRms < maxOf(320.0, smoothRms * 0.55)
+                        val hitHardCap = segDur >= 4_500L
+                        if ((upd.isEndpoint || hitMicroPause || hitHardCap) && lastPartialText.isNotBlank()) {
+                            if (!upd.isEndpoint) {
+                                engine.forceReset()
+                            }
+                            val endMs = chunkEndMs.coerceAtLeast(segStartMs + 900L)
+                            rawSegments.add(TranscriptSegment(startMs = segStartMs, endMs = endMs, en = lastPartialText, zh = ""))
+                            lastPartialText = ""
+                            segStartMs = chunkEndMs
+                        }
+                        streamTimeMs = chunkEndMs
+                    }
+
+                    while (!outputDone) {
+                        if (!inputDone) {
+                            val inIdx = codec.dequeueInputBuffer(8_000L)
+                            if (inIdx >= 0) {
+                                val inBuf = codec.getInputBuffer(inIdx)
+                                if (inBuf != null) {
+                                    val size = extractor.readSampleData(inBuf, 0)
+                                    val sampleTimeUs = extractor.sampleTime
+                                    if (size < 0 || sampleTimeUs > maxUs) {
+                                        codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                        inputDone = true
+                                    } else {
+                                        codec.queueInputBuffer(inIdx, 0, size, sampleTimeUs, 0)
+                                        extractor.advance()
+                                    }
+                                }
+                            }
+                        }
+
+                        val outIdx = codec.dequeueOutputBuffer(info, 8_000L)
+                        when {
+                            outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                                val newFmt = codec.outputFormat
+                                sampleRate = newFmt.getIntegerOrDefault(MediaFormat.KEY_SAMPLE_RATE, sampleRate)
+                                channelCount = newFmt.getIntegerOrDefault(MediaFormat.KEY_CHANNEL_COUNT, channelCount)
+                            }
+                            outIdx >= 0 -> {
+                                val outBuf = codec.getOutputBuffer(outIdx)
+                                if (outBuf != null && info.size > 0) {
+                                    val frameMs = (info.presentationTimeUs / 1000L).coerceAtLeast(0L)
+                                    if (streamTimeMs == 0L && frameMs > 0L) {
+                                        streamTimeMs = frameMs
+                                        segStartMs = frameMs
+                                    }
+                                    outBuf.position(info.offset)
+                                    outBuf.limit(info.offset + info.size)
+                                    val shortBuf = outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                                    val rawShorts = ShortArray(shortBuf.remaining())
+                                    shortBuf.get(rawShorts)
+
+                                    val mono = mixToMono(rawShorts, channelCount)
+                                    val resampled = resampleLinear(mono, sampleRate, TARGET_RATE)
+                                    // 同步采样 40ms RMS 能量（10 分钟仅 < 60KB 内存），供静音谷底吸附
+                                    for (s in resampled) {
+                                        val sd = s.toDouble()
+                                        rmsAccSq += sd * sd
+                                        rmsAccCount++
+                                        if (rmsAccCount >= rmsFrameSamples) {
+                                            rmsFrames.add(sqrt(rmsAccSq / rmsAccCount).toFloat())
+                                            rmsAccSq = 0.0
+                                            rmsAccCount = 0
+                                        }
+                                    }
+                                    var offset = 0
+                                    while (offset < resampled.size) {
+                                        val take = minOf(feedStep - pendingLen, resampled.size - offset)
+                                        System.arraycopy(resampled, offset, pendingSamples, pendingLen, take)
+                                        pendingLen += take
+                                        offset += take
+                                        if (pendingLen == feedStep) {
+                                            emitChunk(pendingSamples, feedStep)
+                                            pendingLen = 0
+                                        }
+                                    }
+                                    val pct = ((streamTimeMs.toFloat() / totalDurMs.toFloat()) * 60f).toInt().coerceIn(2, 60)
+                                    if (pct >= lastPctReport + 4) {
+                                        lastPctReport = pct
+                                        onProgress(pct, "连续听译识别中… $pct%")
+                                    }
+                                }
+                                codec.releaseOutputBuffer(outIdx, false)
+                                if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                    outputDone = true
+                                }
+                            }
+                        }
+                    }
+
+                    if (pendingLen > 0) emitChunk(pendingSamples, pendingLen)
+                    // 冲刷尾部未触发静音端点的最后一句话
+                    val silenceTail = ShortArray((TARGET_RATE * 0.8f).toInt())
+                    emitChunk(silenceTail, silenceTail.size)
+                    if (lastPartialText.isNotBlank()) {
+                        rawSegments.add(
+                            TranscriptSegment(
+                                startMs = segStartMs,
+                                endMs = streamTimeMs.coerceAtLeast(segStartMs + 900L),
+                                en = lastPartialText,
+                                zh = ""
+                            )
+                        )
+                    }
+                }
+
+                // 合并过短碎句并吸附到真实换气静音谷底，消灭 "Weak I" 残片与切句漂移
+                val mergedRaw = TranscriptSegmentMerger.mergeShortFragments(
+                    rawSegments,
+                    minWords = 3,
+                    maxGapMs = 1_200L,
+                    maxMergedDurationMs = 4_200L
+                )
+                merged = SilenceValleySnapper.snapBoundaries(mergedRaw, rmsFrames, searchWindowMs = 300)
+            }
+
             if (merged.isEmpty()) {
                 return@withContext Result.failure(IllegalStateException("未识别出清晰英文语音"))
             }
@@ -691,10 +723,15 @@ object AudioSliceTranscriber {
                 onProgress(pct.coerceIn(62, 99), if (hasApiKey) "AI 润色翻译中… ${finalSegments.size}/${merged.size}" else "离线翻译中… ${finalSegments.size}/${merged.size}")
             }
 
-            val splitSegments = MultiSentenceSplitter.splitMultiSentenceSegments(finalSegments, rmsFrames)
-            onSegmentsUpdated(splitSegments)
-            onProgress(100, "已完成精准双语（共 ${splitSegments.size} 句）")
-            Result.success(splitSegments)
+            // 云端 paraformer-v2 已按单词毫秒边界精准切句，无需再做字符比例二次拆分
+            val outputSegments = if (usedCloudAsr) {
+                finalSegments.toList()
+            } else {
+                MultiSentenceSplitter.splitMultiSentenceSegments(finalSegments, rmsFrames)
+            }
+            onSegmentsUpdated(outputSegments)
+            onProgress(100, "已完成精准双语（共 ${outputSegments.size} 句）")
+            Result.success(outputSegments)
         } catch (t: Throwable) {
             Result.failure(IllegalStateException("生成双语失败：${t.message ?: "请检查音频文件"}"))
         } finally {

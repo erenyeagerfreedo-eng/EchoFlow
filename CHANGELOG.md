@@ -10,6 +10,21 @@
 
 ---
 
+## [2.3.0] - 2027-01-01
+
+### 百炼 paraformer-v2 词级毫秒精准断句 + 三明治不说中文根治
+
+- **云端词级毫秒精准断句（`DashScopeAsrClient` / `ParaformerTranscriptParser`）**：
+  - 有阿里云百炼 Key 时，双语时间轴优先走 `paraformer-v2`（15 分钟播客约 `¥0.07`，自动记入 API 用量），严格沿真实单词边界与句末标点切句，保护英文缩写并在超长句逗号/停顿处利落切分；
+  - 国内直连播客直接提交 URL，本地缓存/海外播客自动走百炼临时 OSS 策略上传；无 Key 或云端不可用时自动无缝降级本地 `Zipformer-EN` 离线识别；
+  - **完整保留 MultiTTS 外置音色**，不做双语成品音轨合成，零额外存储占用；已配置百炼 Key 时无需先下载 36MB 离线识别包即可直接缓存生成精准双语。
+- **根治三明治救场偶尔不说中文**：
+  - `ChineseVoiceSpeaker` 在 `playPreSynthesizedOrSpeak` / `speakChineseUnified` / `speakBlockingWithReason` 入口即刻重置 `stoppedByUser = false`，消除提前返回后误屏蔽兜底引擎的问题；
+  - MultiTTS 首响等待由 `2.5s` 放宽至 `4.0s`；`EchoPlaybackService.speakChineseHelper` 在 Kokoro 未就绪时补全 `EdgeTtsClient` 兜底；
+  - `waitUntilPositionOrCap` 增加 `enteredWindow` + `minPlayMs` 守卫修复异步 `seekTo` 竞态，阶段 2 翻译等待超时放宽至 `7.5s`，未缓存片段给出清晰中文提示。
+
+---
+
 ## [2.2.7] - 2026-12-31
 
 ### 终审收口：防重读复读、连按三明治守卫、口语页防遮挡与细节打磨

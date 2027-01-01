@@ -276,6 +276,7 @@ class ChineseVoiceSpeaker(context: Context, initialPackage: String = "") {
         settings: AppSettings,
         kokoroTts: TtsSpeaker?
     ): Boolean {
+        stoppedByUser = false
         val clean = text.trim()
         if (clean.isEmpty()) return false
         val key = cacheKeyFor(clean, settings)
@@ -294,6 +295,7 @@ class ChineseVoiceSpeaker(context: Context, initialPackage: String = "") {
         settings: AppSettings,
         kokoroTts: TtsSpeaker?
     ): Boolean {
+        stoppedByUser = false
         val clean = text.trim()
         if (clean.isEmpty()) return false
         return when (ChineseTtsEngine.fromId(settings.chineseTtsEngine)) {
@@ -304,7 +306,7 @@ class ChineseVoiceSpeaker(context: Context, initialPackage: String = "") {
                 }
                 val (ok, _) = speakBlockingWithReason(
                     text = clean,
-                    startTimeoutMs = 2500L,
+                    startTimeoutMs = 4000L,
                     totalTimeoutMs = computeDynamicTimeoutMs(clean)
                 )
                 if (ok) true
@@ -333,6 +335,7 @@ class ChineseVoiceSpeaker(context: Context, initialPackage: String = "") {
         totalTimeoutMs: Long = 10_000L,
         allowSynthToFile: Boolean = true
     ): Pair<Boolean, String?> {
+        stoppedByUser = false
         val clean = text.trim()
         if (clean.isEmpty()) return false to "空文本"
 
